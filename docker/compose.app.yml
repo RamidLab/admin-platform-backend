@@ -1,0 +1,85 @@
+# 应用服务编排 — 两种部署模式：
+#   A. 全量（无现成 PG/Redis/MinIO）：docker compose -f docker/compose.yml -f docker/compose.app.yml --env-file docker/.env.prod up -d
+#   B. 应用独占（已有现成 PG/Redis/MinIO）：docker compose -f docker/compose.app.yml --env-file docker/.env.prod up -d
+#      此时 .env.production 的 DB_HOST / REDIS_URL / MinIO ENDPOINT 指向现成服务地址（不能用 compose 服务名）
+# 布局前提：模板家族目录 admin-platform-template/{backend, frontend}。本文件位于 backend/docker/，
+#   故后端构建上下文为 `..`（= backend 仓库根），前端为 `../../frontend`（同级的 frontend 仓库）；
+#   密钥配置由宿主机挂载（config/.config.production.json5，已被 .dockerignore 排除在镜像外）
+# 镜像不打固定版本标签：随 build 产出 latest；需要锁定时用 BACKEND_TAG / FRONTEND_TAG 覆盖
+name: service-platform
+
+services:
+  backend-web:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: service-backend:${BACKEND_TAG:-latest}
+    container_name: service_admin_backend
+    restart: unless-stopped
+    env_file:
+      - ../.env.production
+    environment:
+      # 线程数设 1，用多进程（4 核 = 4 workers）并行，避免 Python GIL
+      # 在 CPU 密集请求下互相抢占（2x4 线程时并发请求全部排队超时）
+      - GUNICORN_WORKERS=4
+      - GUNICORN_THREADS=1
+    volumes:
+      - ../config/.config.production.json5:/app/config/.config.production.json5:ro
+      - media_data:/data/media
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-s", "-o", "/dev/null", "http://127.0.0.1:8000/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Celery worker：消费 default 队列（CELERY_TASK_DEFAULT_QUEUE）。业务 app 若给自己的
+  # 任务声明专用队列（长耗时 IO / CPU 密集），按队列再拆 worker 服务并调 -c 并发。
+  backend-worker:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: service-backend:${BACKEND_TAG:-latest}
+    container_name: service_admin_backend_worker
+    restart: unless-stopped
+    command: ["celery", "-A", "config", "worker", "-l", "INFO", "-P", "threads", "-c", "4", "-Q", "default", "-n", "worker@%h"]
+    environment:
+      - INIT_SKIP=1
+    env_file:
+      - ../.env.production
+    volumes:
+      - ../config/.config.production.json5:/app/config/.config.production.json5:ro
+      - media_data:/data/media
+
+  # 定时调度：只起一个 beat 实例（多起会重复投递周期任务）
+  backend-beat:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: service-backend:${BACKEND_TAG:-latest}
+    container_name: service_admin_backend_beat
+    restart: unless-stopped
+    command: ["celery", "-A", "config", "beat", "-l", "INFO"]
+    environment:
+      - INIT_SKIP=1
+    env_file:
+      - ../.env.production
+    volumes:
+      - ../config/.config.production.json5:/app/config/.config.production.json5:ro
+
+  frontend:
+    build:
+      context: ../../frontend
+      dockerfile: scripts/deploy/Dockerfile
+    image: service-admin-frontend:${FRONTEND_TAG:-latest}
+    container_name: service_admin_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend-web
+    ports:
+      - "${FRONTEND_PORT:-8080}:8080"
+
+volumes:
+  media_data:

@@ -1,0 +1,112 @@
+{
+  // ═══════════════════════════════════════════════════════════════
+  // config/.config.json5 模板 —— 复制这份再按需删掉用不到的段：
+  //   Linux/macOS:  cp config/.config.example.json5 config/.config.json5
+  //   Windows:      Copy-Item config\.config.example.json5 config\.config.json5
+  //
+  // 这份文件是"外部分层配置"，路径由环境变量 CONFIG_JSON5_PATH 指定
+  // （默认 config/.config.json5，已被 .gitignore 排除，不入仓库/不入镜像）。
+  //
+  // 【所有段都是可选的】——文件整体缺失也合法：模板零配置即可启动。
+  //   SpecialUser  只用本地账号时，填 LOCAL_FOUNDER_ADMIN 一项就够登录；
+  //   Base / AD    仅在使用 LDAP/AD 域账号时保留，且需先 `uv sync --extra ldap`
+  //                （未装依赖或不填 Base.AUTH_LDAP_SERVER_URI ⇒ LDAP 不启用）；
+  //   Storage      样例里以注释形式给出（段只要存在且非空就会切到 S3 后端，
+  //                空段也算）：用 MinIO/S3 时整段取消注释并填值，否则保持本地存储；
+  //   Permission   代码已有默认值（前缀 AC_ 与七个动作码），只在需要改口径时覆盖；
+  //   Device       代码已有默认值（PC/移动端各 5 台），只在需要放宽时覆盖。
+  //
+  // 密钥类信息（数据库口令、JWT 密钥）不放这里，一律走环境变量，见 .env.example。
+  // ═══════════════════════════════════════════════════════════════
+
+  // ── 账户名单与本地管理员（可选；不配就是"没有预置账户"）──────────────
+  "SpecialUser": {
+    // 本地创世管理员：不依赖 LDAP、不依赖任何外部服务的首个登录账户。
+    // init_system / init_local_admin 会幂等创建它（is_superuser + SUPER_ADMIN 角色，
+    // UserInfo.auth_source=LOCAL，因此 LDAP 启用时它也走本地认证、不被域登录覆盖）。
+    // 支持单个对象或对象列表；用户名留空则整步跳过（届时需自己 createsuperuser）。
+    "LOCAL_FOUNDER_ADMIN": {
+      "username": "",
+      "password": ""
+    },
+
+    // 以下四类只在启用 LDAP/AD 时才会被读取（域账号登录与角色对齐用）
+    // 创始管理员（最高权限档，建议 1-2 人）
+    "LDAP_FOUNDER_ADMIN_USERS": [],
+    // 超级管理员（对应 AD 的 sAMAccountName）
+    "LDAP_SUPER_ADMIN_USERS": [],
+    // 普通管理员
+    "LDAP_ADMIN_USERS": [],
+    // 系统/服务账户：出现在此列表的账户被禁止交互登录
+    "LDAP_SYSTEM_USERS": ["service"]
+  },
+
+  // ── LDAP/AD 连接（可选：整段删除即不启用域账号）─────────────────────
+  // 需先安装可选依赖：uv sync --extra ldap
+  // （Windows 预编译轮子见 scripts/install_python_ldap.ps1）
+  // 判定口径：依赖已装 且 Base.AUTH_LDAP_SERVER_URI 非空 ⇒ settings.LDAP_ENABLED = true，
+  // 此时才装载 CustomLDAPBackend 并读取 Base / AD 两段的下列键。
+  "Base": {
+    // LDAP 服务器地址，格式 ldap://host:port
+    "AUTH_LDAP_SERVER_URI": "",
+    // 用于查询目录的绑定账户 DN，如 CN=admin,OU=users,DC=example,DC=com
+    "AUTH_LDAP_BIND_DN": "",
+    // 绑定账户密码
+    "AUTH_LDAP_BIND_PASSWORD": ""
+  },
+
+  // ── AD 目录结构（可选：仅 LDAP 启用时读取，缺一即配置报错）───────────
+  "AD": {
+    // 用户搜索起点，如 OU=users,DC=example,DC=com（按 sAMAccountName 匹配登录名）
+    "USER_SEARCH_BASE": "",
+    // 组搜索起点，如 OU=groups,DC=example,DC=com
+    "GROUP_SEARCH_BASE": "",
+    // 超级管理员组完整 DN（映射 is_superuser → SUPER_ADMIN 角色档）
+    "SUPER_ADMIN_GROUP_DN": "",
+    // 管理员/员工组完整 DN（映射 is_staff → ADMIN 角色档）
+    "STAFF_GROUP_DN": "",
+    // 活跃用户组完整 DN（映射 is_active）
+    "ACTIVE_USERS_GROUP_DN": ""
+  },
+
+  // ── 文件存储：MinIO 或任意 S3 兼容实现（可选，默认关闭）───────────────
+  // 启用口径：config/settings/base.py 只要看到 Storage 段"存在且非空"就把
+  // STORAGES.default 切到 storages.backends.s3.S3Storage——**不要保留一个值全空的
+  // Storage 段**（那等于启用了一个凭据为空的对象存储后端）。要用就把下面整段取消
+  // 注释并填值；不用就一行都不留（此时为 Django 本地存储，
+  // apps/resource_module 的上传接口与 utils/file_service.py 不适用，
+  // init_system 的建 Bucket 步骤自动跳过）。
+  //
+  // "Storage": {
+  //   "ENDPOINT": "127.0.0.1:9000",     // host:port，不带 scheme
+  //   "SECURE": false,                  // true ⇒ 按 https:// 拼 endpoint_url
+  //   "ACCESS_KEY": "minioadmin",       // 与 docker/.env.example 的 STORAGE_MINIO_ROOT_USER 对齐
+  //   "SECRET_KEY": "minioadmin",       // 对应 STORAGE_MINIO_ROOT_PASSWORD
+  //   "BUCKET": "service-admin"         // 桶不存在时由 init_system 创建
+  // },
+
+  // ── 权限系统（可选：代码默认值如下，一般无需修改）───────────────────
+  // 段内键会覆盖代码默认（config/settings/base.py 的 PERMISSION_CONFIG），
+  // 被 init_permissions / init_route_menu / utils/get_perm_code.py 共同读取。
+  // 改了前缀或动作码要重新灌权限码，前端 accessCodes 口径也要同步。
+  "Permission": {
+    "permission_prefix": "AC_",
+    "actions": {
+      "menu":           "00",
+      "list":           "01",
+      "retrieve":       "02",
+      "create":         "03",
+      "update":         "04",
+      "partial_update": "05",
+      "destroy":        "06"
+    }
+  },
+
+  // ── 设备登录限制（可选：代码默认同为各 5）─────────────────────────
+  // 键名按 DeviceTypeChoices 推导（max_<类型小写>_device_limit）；
+  // 达上限时先清过期设备，仍超限则淘汰最旧一台。
+  "Device": {
+    "max_pc_device_limit": 5,
+    "max_mobile_device_limit": 5
+  }
+}

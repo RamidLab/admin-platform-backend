@@ -1,0 +1,81 @@
+# 更新日志
+
+本文件记录项目中所有重要变更。
+
+格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，并遵循
+[语义化版本控制](https://semver.org/lang/zh-CN/)。
+
+## [Unreleased]
+
+## [0.1.0] - 2026-09-18
+
+### Added
+
+- **通用底座 `apps/core`**：统一响应信封 `resp()` 与 `Errcode`（值/中文标签/HTTP 状态三元组）、
+  `BusinessException` + 全局异常处理器、`BaseViewMixin` / `AdminBaseViewMixin`、
+  动作级权限 `ActionPermission` + `PermCode`、请求日志中间件、低迭代 PBKDF2 hasher、
+  默认角色表与 `init_roles` / `init_permissions` / `init_role_permissions` / `init_route_menu` /
+  `init_system` 管理命令。
+- **认证域 `apps/auth_module`**：JWT 双 token（access 响应体 + refresh HttpOnly Cookie）、刷新即
+  轮换并拉黑旧值、登出同时拉黑 refresh 与当前 access 的 JTI、只读校验端点
+  `/api/auth/validate`（供外部服务转发校验，绝不签发/续签）、权限码下发 `/api/auth/codes`、
+  设备指纹与两端分别限量（`Device` + `utils/get_device.py`）。
+- **用户与权限域 `apps/user_module` / `apps/rbac_module`**：`UserInfo` / `Department` /
+  `UserPreference`、建号信号自动挂 `UserInfo` 与默认档位角色；`Role` / `Permission` /
+  `RolePermission` / `RolePermissionScope` / `UserRole` / `RouteMenu` 与按用户主键缓存的
+  `RBACService`（信号在事务提交后失效）。
+- **资源域 `apps/resource_module`**：按 URL 锁定类型的受限上传（扩展名白名单 + 角色门，
+  `FILE_TYPES` 注册表）、`utils/file_service.py` 的临时目录/永久目录/预签名 URL/过期清理、
+  `clean_temp_files` 命令、三级作用域数据字典 `DataDict`（`/api/resource/dict`）。
+- **三级数据作用域通用件**：`utils/models.ScopedModel` + `utils/scoped_query.get_scoped_queryset`
+  （平台 / 团队（部门树）/ 个人，读写共用同一归属口径，无身份 fail-closed 收敛）。
+- **缓存与后台任务件**：`utils/cache_service.py`（SWR 读路径、三级失效、按数据账户定向失效、
+  注册表 + beat 预热）、`apps/core/task_utils.py`（租约锁与续期、后台服务账号
+  `platform-service`、预热视角用户、内部 token 签发）、`apps/core/tasks.py` 通用预热任务。
+- **外部服务接入层（默认关闭）**：`settings.MCP_SERVICES` 空注册表 +
+  `utils/mcp_client.py` 的 HTTP JSON-RPC proxy 客户端（读写分类重试、SSE/JSON 双解析、
+  会话按 `URL + 身份` 隔离、`mcp_health()` 探活）、`init_mcp_permissions` 经
+  `GET {url}/permissions` 发现权限码并按码结构自动分级。
+- **示例业务域 `apps/demo_module`**：商品 CRUD 全链接线（`module_code=20`，
+  权限码 `AC_2020xx` / `AC_2021xx`，菜单 `/demo/product`）、`init_demo_data` 幂等播种中文演示
+  数据、Celery 心跳任务、`tests/test_product.py` 正向链路与权限闭环样板。
+- **可选依赖与可选服务分层**：LDAP 降为 `uv sync --extra ldap` 可选增强（`settings.LDAP_ENABLED`
+  由"依赖已装 + 配了 `Base.AUTH_LDAP_SERVER_URI`"共同决定）；未配 `REDIS_URL` 时回落
+  locmem 缓存 + DB 会话；未配 `Storage` 段时使用本地存储；开发库默认 SQLite，
+  `DB_ENGINE=postgres` 切换。
+- **迁移文件随仓库发布**：各 app 的 `0001_initial` 入库，clone 后 `migrate` / `test` 直接可用。
+- **部署栈**：`docker/compose.yml`（PostgreSQL + Redis + MinIO）+ `compose.dev.yml` +
+  `compose.app.yml`（web / Celery worker / beat / 前端）、`docker/ctl.ps1`、
+  `Dockerfile`（uv 装依赖、可选 LDAP extra、密钥文件不入镜像）、
+  `scripts/deploy/{entrypoint.sh,deploy.sh}`（等库 → 迁移 → 初始化 → gunicorn，
+  worker/beat 以 `INIT_SKIP=1` 跳过初始化）、`scripts/dev.ps1` 与 `dev-stop.ps1`。
+- **文档集**：`README.md`、`AGENTS.md`、`docs/INDEX.md`、`docs/LOCAL_DEPLOYMENT.md`、
+  `docs/SERVER_DEPLOYMENT.md`、`.env.example`、`config/.config.example.json5`。
+
+### Changed
+
+- **剥离业务**：原项目的全部业务 app（领域模型、视图、序列化器、导入导出与采集类管理命令）
+  整体移除，只保留通用底座与一个示例域；`config/urls.py` 的 include 列表随之收敛为
+  auth / user / resource / rbac / demo。
+- **命名中性化**：发行包名 `service-backend`、API 标题 `Service Backend API`、
+  缓存与会话前缀 `service_admin`、Celery 应用名 `service_admin`、默认库名
+  `dev_service_admin` / `service_admin`、compose 项目名 `service-platform`、
+  日志名 `service.request` / `service.audit`、权限前缀 `AC_`；示例外部服务前缀用 `PD_`。
+- **配置文件从"必填"改为"每段可选"**：`Permission` / `Device` 由代码提供默认值再被
+  `.config.json5` 覆盖，`Base` / `AD` / `Storage` 缺段即对应能力不启用，
+  `SpecialUser` 缺省为空名单；`CONFIG_JSON5_PATH` 可指向别处的配置文件。
+- **LDAP 从硬依赖改为可选增强**：`AUTHENTICATION_BACKENDS` 在未启用 LDAP 时只含
+  `ModelBackend`，`init_system` 与登录链路在无 LDAP、无网络的环境下可完整跑通；
+  LDAP 域账号的角色对齐（按 `is_superuser`/`is_staff` 收敛层级档、本地账户跳过）保留在可选后端内。
+- **外部服务注册表清空**：模板不再预置任何服务地址、权限前缀与权限码种子；接入方式改为
+  `MCP_SERVICES` / `MCP_<NAME>_URL` / `MCP_<NAME>_PREFIX` 环境变量注入，未登记时
+  `init_system` 的对应步骤整体跳过。
+- **示例域替代真实业务成为"照抄对象"**：新增模块的推荐路径改文档化为
+  复制 `apps/demo_module` → 换模型与视图 → 跑 `init_permissions` / `init_route_menu`。
+- **文档与示例配置与代码口径对齐**：`.config.example.json5` 逐段标注"可选"、按实际读取键补齐
+  说明（`Storage` 段以注释形式给出，避免被复制出去后留下空段误启用凭据为空的 S3 后端），
+  移除代码从未读取的占位项；`README.md` 的环境变量表按 `os.environ` 实读清单重写
+  （包括"环境变量不会被自动加载，需 `uv run --env-file` 或部署侧 env 注入"这一事实）。
+
+[unreleased]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/RamidLab/admin-platform-backend/releases/tag/v0.1.0

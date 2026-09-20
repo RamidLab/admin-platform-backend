@@ -1,0 +1,36 @@
+# Git
+.git
+.gitignore
+
+# Python
+.venv
+venv
+__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# 日志 / 临时
+logs
+*.log
+_tmp*
+nul
+
+# Docker 本地数据（Postgres/MinIO/Redis 数据卷，禁止进镜像）
+docker/dev_data
+docker/.env.dev
+docker/.env.prod
+docker/.env.example
+
+# 密钥配置（运行时由 compose 挂载，禁止进镜像）
+.env
+.env.production
+.env.*
+config/.config.json5
+config/.config.production.json5
+
+# 文档 / 其他
+docs
+.mimocode

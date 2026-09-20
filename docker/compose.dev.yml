@@ -1,0 +1,36 @@
+name: service-platform
+
+services:
+  postgres:
+    image: postgres:${DB_PG_DEFAULT_TAG:-18.3-alpine}
+    ports:
+      - "${DB_PG_DEFAULT_PORT}:5432"
+    environment:
+      POSTGRES_USER: ${DB_PG_DEFAULT_USER}
+      POSTGRES_PASSWORD: ${DB_PG_DEFAULT_PASSWORD}
+      POSTGRES_DB: ${DB_PG_DEFAULT_DB}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ./dev_data/postgres/pg_data:/var/lib/postgresql
+
+  redis:
+    image: redis:${CACHE_REDIS_DEFAULT_TAG:-8.2.5-alpine}
+    ports:
+      - "${CACHE_REDIS_DEFAULT_PORT}:6379"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ./dev_data/redis/data:/data
+
+  minio:
+    image: minio/minio:${STORAGE_MINIO_TAG:-RELEASE.2025-04-22T22-12-26Z}
+    ports:
+      - "${STORAGE_MINIO_API_PORT:-9000}:9000"
+      - "${STORAGE_MINIO_CONSOLE_PORT:-9001}:9001"
+    environment:
+      MINIO_ROOT_USER: ${STORAGE_MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${STORAGE_MINIO_ROOT_PASSWORD:-minioadmin}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./dev_data/minio/data:/data
+    command: server /data --console-address ":9001" --address ":9000"

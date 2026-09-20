@@ -1,0 +1,79 @@
+[project]
+name = "service-backend"
+version = "0.1.0"
+description = "Generic Django 6 + DRF admin platform backend template (auth / RBAC / file / menu / Celery)"
+requires-python = ">=3.14"
+dependencies = [
+    "django>=6.0.7",
+    "djangorestframework>=3.17.0",
+    "djangorestframework-simplejwt>=5.5.0",
+    "django-redis>=7.0.0",
+    "redis>=7.4.1,<8.0",
+    "django-cors-headers>=4.0",
+    "json5>=0.12.0",
+    "psycopg2-binary>=2.9.10",
+    "django-storages[s3]>=1.14.6",
+    "boto3>=1.43.59",
+    "botocore>=1.43.59",
+    "drf-spectacular>=0.30.0",
+    "httpx>=0.28.1",
+    "celery>=5.6.3",
+    "django-celery-results>=2.6.0",
+    "gunicorn>=23.0.0",
+]
+
+# LDAP / AD 域账号是可选增强：不装也能跑（本地账号 + ModelBackend 登录）。
+# 需要时：uv sync --extra ldap
+#   Windows 上 python-ldap 需要预编译 wheel，先跑 scripts/install_python_ldap.ps1 准备依赖。
+[project.optional-dependencies]
+ldap = [
+    "django-auth-ldap>=5.2.0",
+    "python-ldap==3.4.7",
+]
+
+[dependency-groups]
+dev = [
+    "celery-types>=0.26.0",
+    "django-stubs>=6.0.7",
+    "djangorestframework-stubs>=3.17.1",
+    "factory-boy>=3.3.3",
+    "faker>=40.36.0",
+    "ruff>=0.16.0",
+]
+
+[tool.mypy]
+plugins = [
+    "mypy_django_plugin.main",
+    "mypy_drf_plugin.main",
+]
+
+[tool.django-stubs]
+django_settings_module = "config.settings.development"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = [
+    "E", # pycodestyle errors
+    "F", # pyflakes
+    "I", # isort
+    "UP", # pyupgrade
+]
+ignore = ["E501"]  # line-too-long handled by formatter
+# RUF001-003（全角标点）刻意不启用：代码内中文注释/文档字符串是本项目惯例
+extend-ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["apps", "config", "utils"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+
+[tool.ruff.lint.per-file-ignores]
+"**/migrations/*.py" = ["ALL"]
+"config/settings/*.py" = ["F403", "F405"]
+"apps/*/apps.py" = ["F401"]  # apps.py 仅做配置声明，导入即注册
