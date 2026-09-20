@@ -554,6 +554,6 @@ def get_mcp_permissions(service: str) -> list[dict]:
         resp = _urllib.urlopen(f"{svc['url']}/permissions", timeout=5)
         data = _json.loads(resp.read().decode())
         return data.get("data", [])
-    except OSError, _json.JSONDecodeError:
+    except (OSError, _json.JSONDecodeError):
         logger.warning("获取 %s 权限清单失败（服务未启动？）", service)
         return []

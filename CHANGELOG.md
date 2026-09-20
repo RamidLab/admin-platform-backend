@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Python2 风格 `except A, B:` 共 6 处**：`core/hashers.py`、`auth_module/services.py`、`core/management/commands/init_system.py`、`resource_module/views/dict_views.py`、`utils/cache_service.py`、`utils/mcp_client.py` 改为 `except (A, B):`，修复模块导入即 SyntaxError、模板后端无法启动的问题。
+- **登录响应参数名**：`resp(..., message=)` 改为约定关键字 `msg=`。
+- **文档与实现对齐**：AGENTS 补 `init_local_admin --username/--password` 参数、外部服务权限示例 `PD_` 改为族内前缀 `SM_`、澄清 `AC_000000` 只是权限表种子与前端通配码（后端接口侧仅 `is_superuser` 绕过）；settings 注释示例 `PRODUCT_MCP_URL` 更正为 `MCP_PRODUCT_URL`；demo 测试注释与 `permission_classes` 实际行为对齐。
+
 ## [0.1.0] - 2026-09-18
 
 ### Added

@@ -62,7 +62,7 @@ class Command(BaseCommand):
                 try:
                     self.stdout.write("执行 init_mcp_permissions...")
                     call_command("init_mcp_permissions")
-                except CommandError, DatabaseError:
+                except (CommandError, DatabaseError):
                     self.stdout.write(self.style.WARNING("MCP 权限初始化失败，跳过"))
             else:
                 self.stdout.write(self.style.SUCCESS("MCP 权限已存在，跳过初始化"))

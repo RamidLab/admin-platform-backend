@@ -48,7 +48,7 @@ drf-spectacular。包管理：**uv**（`uv.lock` 入库）。可选增强：`uv 
 | `uv run python manage.py init_role_permissions` | 按 category + 动作后缀给默认角色补权限 |
 | `uv run python manage.py init_route_menu` | 扫 `route_name` → 菜单；加新模块后要单独跑 |
 | `uv run python manage.py init_mcp_permissions` | 每个注册服务 `GET {url}/permissions` → 灌码 + 分级 |
-| `uv run python manage.py init_local_admin [--reset-password]` | 建/修本地创世管理员（读 `SpecialUser.LOCAL_FOUNDER_ADMIN`） |
+| `uv run python manage.py init_local_admin [--username U --password P] [--reset-password]` | 建/修本地创世管理员（不传账号密码时读 `SpecialUser.LOCAL_FOUNDER_ADMIN`） |
 | `uv run python manage.py init_demo_data` | 播种示例商品 |
 | `uv run python manage.py clean_temp_files` | 清 MinIO `temp/` 超 24h 对象 |
 | `uv run ruff check .` / `uv run ruff format .` | 行宽 100、双引号、isort |
@@ -65,14 +65,16 @@ drf-spectacular。包管理：**uv**（`uv.lock` 入库）。可选增强：`uv 
 | Source | Format | Produced by | Example |
 |---|---|---|---|
 | 本仓库视图 | `AC_{module}{submodule}{action}`（前缀 3 + 6 位数字） | `init_permissions` 扫 `BaseViewMixin` 子类 | `AC_202001` |
-| 外部服务 | `{PREFIX}_01{resource}{action}`（同 3 + 6 位） | `init_mcp_permissions` HTTP `GET {url}/permissions` | `PD_010103` |
+| 外部服务 | `{PREFIX}_01{resource}{action}`（同 3 + 6 位） | `init_mcp_permissions` HTTP `GET {url}/permissions` | `SM_010103` |
 
 动作码（`settings.PERMISSION_CONFIG["actions"]`，可在 `.config.json5` 的 `Permission` 段覆盖）：
 menu `00` / list `01` / retrieve `02` / create `03` / update `04` / partial_update `05` /
 destroy `06`。已占用模块码：`01` 认证、`02` 资源、`03` RBAC、`09` 数据字典、`10` 用户、
 `20` 示例商品。两类码同存 `rbac_module_permission`（`is_system=True`，靠前缀区分），运行时都走
 `apps/core/permissions.ActionPermission` + `utils/get_perm_code.PermCode`；视图没声明
-`module_code`/`submodule_code` 时 `PermCode.get()` 返回 None = 放行（`AC_000000` 为超管全权）。
+`module_code`/`submodule_code` 时 `PermCode.get()` 返回 None = 放行。`AC_000000` 是
+`SUPER_ADMIN` 角色在权限表里的种子码，也是前端 `hasAccessByCodes`/路由过滤的全权通配码；
+**后端 `ActionPermission` 只对 `is_superuser=True` 绕过，并不会在接口侧展开 `AC_000000`**。
 
 ### Response format
 

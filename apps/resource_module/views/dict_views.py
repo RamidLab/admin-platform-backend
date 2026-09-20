@@ -105,7 +105,7 @@ class DictView(BaseViewMixin, APIView):
         if raw_id not in (None, "", 0, "0"):
             try:
                 row_id = int(raw_id)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 return None, "id 需为整数"
             qs = scoped.filter(id=row_id)
             if not qs.exists():

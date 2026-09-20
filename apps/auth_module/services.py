@@ -177,7 +177,7 @@ class AuthService:
             device.delete()
             RBACService.clear_user_permissions_cache(user_id=request.user.pk)
             return True
-        except Device.DoesNotExist, OutstandingToken.DoesNotExist:
+        except (Device.DoesNotExist, OutstandingToken.DoesNotExist):
             return True
         except TokenError as e:
             if str(e) == "Token is blacklisted":

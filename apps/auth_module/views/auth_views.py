@@ -79,7 +79,7 @@ class LoginView(AuthBaseViewMixin, APIView):
                 "deviceIdentifier": tokens["deviceIdentifier"],
             },
             code=Errcode.SUCCESS,
-            message="登录成功",
+            msg="登录成功",
         )
         _set_refresh_cookie(response, tokens["refreshToken"])
         return response

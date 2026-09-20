@@ -327,7 +327,7 @@ AUTHENTICATION_BACKENDS = tuple(_auth_backends)
 # 模板默认不登记任何服务——按需在 configs 里登记，例如：
 #     MCP_SERVICES["product"] = {
 #         "prefix": "SM_",                                     # 该服务的权限码前缀
-#         "url": os.environ.get("PRODUCT_MCP_URL", "http://127.0.0.1:8001"),
+#         "url": os.environ.get("MCP_PRODUCT_URL", "http://127.0.0.1:8001"),
 #     }
 MCP_SERVICES: dict[str, dict[str, str]] = {}
 for _svc in [s.strip() for s in os.environ.get("MCP_SERVICES", "").split(",") if s.strip()]:

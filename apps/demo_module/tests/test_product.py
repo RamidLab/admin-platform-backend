@@ -111,7 +111,8 @@ class ProductPermissionTest(ApiTestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_non_staff_rejected_before_permission_check(self):
-        # AdminBaseViewMixin 的 is_staff 门槛先于权限码生效
+        # 非 staff 且未声明权限码：ProductListView 的 permission_classes 已显式设为
+        # ActionPermission，按 AC_* 缺失直接 403（不依赖 AdminBaseViewMixin 的 is_staff 门槛）
         client = self.auth_client(self.plain)
         response = client.get("/api/demo/products")
         self.assertEqual(response.status_code, 403)

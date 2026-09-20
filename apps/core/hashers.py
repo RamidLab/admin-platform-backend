@@ -24,6 +24,6 @@ class FastPBKDF2PasswordHasher(PBKDF2PasswordHasher):
         绝不把更强的旧哈希（如 Django 6 默认 1.2M 迭代）降级重哈希。"""
         try:
             iterations = int(encoded.split("$", 3)[1])
-        except IndexError, ValueError:
+        except (IndexError, ValueError):
             return True
         return iterations < self.iterations
