@@ -128,8 +128,9 @@ def _svc_policy(
 def _is_read_tool(svc: dict, tool: str) -> bool:
     """工具读写属性：先看显式名单（read/write_tool_prefixes），再按前缀启发式。
 
-    未知前缀默认视为读（与旧行为一致：全部可重试）；确需收紧可在服务条目显式
-    声明 write_tool_prefixes（如把 export_ 归为写）。
+    **未知前缀一律按写处理（不重试）**：误判为写只损失一次重试机会，误判为读则会在
+    网络抖动时把同一笔写重放多遍（`resolve_/approve_/merge_` 这类名字都不在启发式表内）。
+    确实需要重试的新读工具，在服务条目里显式声明 `read_tool_prefixes`。
     """
     write_prefixes = tuple(svc.get("write_tool_prefixes") or _WRITE_TOOL_PREFIXES)
     read_prefixes = tuple(svc.get("read_tool_prefixes") or _READ_TOOL_PREFIXES)
@@ -137,7 +138,7 @@ def _is_read_tool(svc: dict, tool: str) -> bool:
         return False
     if tool.startswith(read_prefixes):
         return True
-    return True
+    return False
 
 
 def _json_response_mode(svc: dict) -> bool:

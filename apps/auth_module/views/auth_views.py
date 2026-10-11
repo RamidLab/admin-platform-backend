@@ -142,16 +142,35 @@ class RefreshView(AuthBaseViewMixin, APIView):
         if device_identifier and new_refresh:
             from typing import cast
 
+            from rest_framework_simplejwt.settings import api_settings
             from rest_framework_simplejwt.state import token_backend
             from rest_framework_simplejwt.tokens import Token
 
             try:
-                new_jti = token_backend.decode(cast(Token, new_refresh), verify=False).get("jti")
-                Device.objects.filter(
-                    user=request.user, device_identifier=device_identifier
-                ).update(token_jti=new_jti)
+                # 新 token 是本进程用自家 SIGNING_KEY 刚签出来的（入参那枚已由 serializer
+                # 完整校验），正常验签必然通过——不需要 verify=False。万一解不开，下面
+                # except 会记日志并跳过更新，好过去盲信一个未校验的载荷。
+                payload = token_backend.decode(cast(Token, new_refresh))
+                new_jti = payload.get("jti")
+                # 本视图是**匿名**的（access token 往往已过期，不能要求带鉴权头），所以
+                # "这次刷新属于谁"只能从 token 自身的 user_id 声明取。
+                owner_id = payload.get(api_settings.USER_ID_CLAIM)
+                if not new_jti or owner_id is None:
+                    logger.warning("刷新后未能从新 refresh token 取到 jti/user_id，跳过 Device 更新")
+                else:
+                    updated = Device.objects.filter(
+                        user_id=owner_id, device_identifier=device_identifier
+                    ).update(token_jti=new_jti)
+                    if not updated:
+                        # 命中 0 行不是可以忽略的噪音：token_jti 停在旧值，注销链路就会
+                        # 拉黑错误的令牌。静默无操作正是这个 bug 能长期潜伏的原因。
+                        logger.warning(
+                            "刷新后 Device token_jti 未更新：user_id=%s 无 device_identifier=%s 的设备记录",
+                            owner_id,
+                            device_identifier,
+                        )
             except Exception as e:
-                logger.debug("Device JTI 更新失败: %s", e)
+                logger.exception("Device JTI 更新失败: %s", e)
 
         result = resp(
             data={"accessToken": data.get("access")},

@@ -193,6 +193,18 @@ class TestRetryPolicy(McpClientUnitBase):
         assert len(self.calls) == 1  # 写工具单次尝试，绝不重放
 
     @override_settings(MCP_SERVICES={"retry": SVC["retry"]})
+    def test_unknown_prefix_never_retries_on_5xx(self):
+        """两个名单里都没有的前缀按写处理。
+
+        `resolve_/approve_/merge_` 这类工具名不在启发式表内，若"未知即读"，一次网络抖动
+        就会把同一笔写重放三遍。少重试一次读的代价远小于重复执行一次写。
+        """
+        ok = FakeResponse(200, mcp_client._json.dumps(_json_success({"code": 0})))
+        self.set_responses([FakeResponse(500, "boom"), ok])
+        mcp_client.call_mcp("retry", "resolve_job", token="tok")
+        assert len(self.calls) == 1  # 未登记前缀＝写：单次尝试
+
+    @override_settings(MCP_SERVICES={"retry": SVC["retry"]})
     def test_read_tool_retries_on_transient_parse_failure(self):
         ok = FakeResponse(200, mcp_client._json.dumps(_json_success({"code": 0})))
         self.set_responses(

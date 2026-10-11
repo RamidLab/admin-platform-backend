@@ -12,6 +12,8 @@
 - **Python2 风格 `except A, B:` 共 6 处**：`core/hashers.py`、`auth_module/services.py`、`core/management/commands/init_system.py`、`resource_module/views/dict_views.py`、`utils/cache_service.py`、`utils/mcp_client.py` 改为 `except (A, B):`，修复模块导入即 SyntaxError、模板后端无法启动的问题。
 - **登录响应参数名**：`resp(..., message=)` 改为约定关键字 `msg=`。
 - **文档与实现对齐**：AGENTS 补 `init_local_admin --username/--password` 参数、外部服务权限示例 `PD_` 改为族内前缀 `SM_`、澄清 `AC_000000` 只是权限表种子与前端通配码（后端接口侧仅 `is_superuser` 绕过）；settings 注释示例 `PRODUCT_MCP_URL` 更正为 `MCP_PRODUCT_URL`；demo 测试注释与 `permission_classes` 实际行为对齐。
+- **刷新接口把设备记录更新到正确的令牌上**：`/api/auth/refresh` 是匿名视图，此前用 `request.user` 过滤 `Device`，恒定命中 0 行且静默无异常，`token_jti` 自首次登录后就停在旧值——登出与同设备重复登录注销拉黑的是早已作废的那一枚，真正在用的刷新令牌反而活着。改为从新令牌自带的 `user_id` 声明定位归属，命中 0 行时告警而非静默；顺带去掉对本进程刚签出的令牌再做 `verify=False` 解码（正常验签必然通过）。
+- **代理客户端未知工具名前缀不再当作读**：两个前缀名单都没登记的工具名（如 `resolve_`/`approve_`/`merge_`）此前默认视为读、可重试，一次网络抖动会把同一笔写重放多遍。改为默认按写处理（单次尝试），确需重试的新读工具在服务条目显式声明 `read_tool_prefixes`。
 
 ## [0.1.0] - 2026-09-18
 
