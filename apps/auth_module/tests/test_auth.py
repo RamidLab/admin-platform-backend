@@ -7,6 +7,7 @@ from typing import cast
 from rest_framework_simplejwt.tokens import RefreshToken, Token
 
 from apps.auth_module.models import Device
+from apps.core.errors.codes import Errcode
 from apps.tests.base import ApiTestCase
 from apps.tests.factories import UserFactory
 from apps.user_module.models import AuthSourceChoices
@@ -129,3 +130,69 @@ class TestLogin(ApiTestCase):
             "/api/auth/login", {"username": user.username, "password": "wrong"}, format="json"
         )
         assert resp.status_code == 401
+
+
+class TestRefreshIdentityGuard(ApiTestCase):
+    """续签身份一致性护栏：cookie 属主与请求头声称的属主必须同一个人。
+
+    续签端点是匿名的，"这次续签属于谁"只能由 cookie 里那枚 refresh token 决定；而请求头
+    携带的 access token 按设计就是**已过期**的那一枚（正因过期才来续签）。两者对不上，
+    就意味着这次续签会把标签页的执行身份换成另一个人——界面仍显示原来的名字，数据却全按
+    另一个人的可见范围出。护栏只做比对，绝不允许拿未验签的载荷去授权或签发。
+    """
+
+    def _refresh_with(self, cookie_user, *, auth_header: str = ""):
+        refresh = RefreshToken.for_user(cookie_user)
+        self.client.cookies["refresh_token"] = str(cast(Token, refresh))
+        headers = {"HTTP_AUTHORIZATION": auth_header} if auth_header else {}
+        return self.client.post("/api/auth/refresh", **headers)
+
+    @staticmethod
+    def _bearer_for(user) -> str:
+        """别人那枚**未过期**的 access token：护栏只做属主比对，不验签也不看有效期。"""
+        return f"Bearer {RefreshToken.for_user(user).access_token}"
+
+    @staticmethod
+    def _forged_bearer(user_id) -> str:
+        """JWT 形状但没签名的载荷：模拟携带的 access token 已过期/不可验的情况。"""
+        def b64(obj):
+            raw = base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
+            return raw
+
+        return f"Bearer {b64({'alg': 'none'})}.{b64({'user_id': user_id})}.{b64({})}"
+
+    def test_refresh_rejects_when_access_token_belongs_to_another_user(self):
+        owner = UserFactory()
+        other = UserFactory()
+        resp = self._refresh_with(owner, auth_header=self._bearer_for(other))
+
+        assert resp.status_code == 401, resp.content
+        assert resp.data["code"] == Errcode.AUTH_IDENTITY_MISMATCH.value
+        assert not (resp.data.get("data") or {}).get("accessToken"), "身份不一致时绝不能签发新 token"
+        # 旧 cookie 必须一并作废：否则这台浏览器每次过期都会重新撞同一次换人
+        cookie = resp.cookies.get("refresh_token")
+        assert cookie is not None and not cookie.value
+
+    def test_refresh_with_same_user_access_token_still_works(self):
+        user = UserFactory()
+        resp = self._refresh_with(user, auth_header=self._bearer_for(user))
+        assert resp.status_code == 200, resp.content
+        assert resp.data["data"]["accessToken"]
+        assert resp.cookies.get("refresh_token"), "轮换后的新 token 应写回 cookie"
+
+    def test_refresh_with_unverifiable_access_token_still_works(self):
+        """载荷解得出 user_id 但没签名：属主一致就放行（护栏绝不看签名）。"""
+        user = UserFactory()
+        resp = self._refresh_with(user, auth_header=self._forged_bearer(user.pk))
+        assert resp.status_code == 200, resp.content
+        assert resp.data["data"]["accessToken"]
+
+    def test_refresh_without_authorization_still_works(self):
+        resp = self._refresh_with(UserFactory())
+        assert resp.status_code == 200
+        assert resp.data["data"]["accessToken"]
+
+    def test_refresh_with_unparsable_authorization_still_works(self):
+        resp = self._refresh_with(UserFactory(), auth_header="Bearer not-a-jwt")
+        assert resp.status_code == 200
+        assert resp.data["data"]["accessToken"]

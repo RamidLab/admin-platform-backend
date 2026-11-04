@@ -111,10 +111,17 @@ S3/MinIO（`utils/file_service.py`、受限上传接口、`init_system` 的建 B
 ### Other wiring
 
 - **认证**：access 在响应体（前端 sessionStorage），refresh 在 HttpOnly Cookie
-  `refresh_token`（path `/api/auth/refresh`、SameSite=Strict、Secure 由 `REFRESH_COOKIE_SECURE`，
-  production 强制 True）；`/api/auth/refresh` 只从 Cookie 读，轮换并拉黑旧值；登出同时拉黑
-  refresh 与当前 access 的 JTI；`/api/auth/validate` 只读校验（验签 + 过期 + 黑名单 → 401，
-  返回 user/roles/permissions/team_ids 给外部服务构造身份），续签只走 refresh。
+  `refresh_token`（path `/api/auth/refresh`、SameSite=Strict、**会话级**——不写 Max-Age/Expires，
+  Secure 由 `REFRESH_COOKIE_SECURE`，production 强制 True）；`/api/auth/refresh` 只从 Cookie 读，
+  轮换并拉黑旧值；登出同时拉黑 refresh 与当前 access 的 JTI；`/api/auth/validate` 只读校验（验签 +
+  过期 + 黑名单 → 401，返回 user/roles/permissions/team_ids 给外部服务构造身份），续签只走 refresh。
+- **会话级 cookie 与 sessionStorage 是一对，改一个必须看另一个**：新标签页的 access 天生是空的，
+  靠这枚 cookie 静默续一次（前端 `router/resume.ts`，每页签只试一次）；若把 cookie 写成 7 天持久，
+  "重启浏览器必须重新登录"就被静默废掉。
+- **续签身份护栏**：`/api/auth/refresh` 是匿名端点，会比对"cookie 属主"（刚验签轮换出的 access token，
+  可信）与"请求头那枚 access token 声称的属主"（不验签、按设计就是过期的一枚）；不一致则拒发令牌、
+  作废旧 cookie（`-401007 会话身份不一致`）。前端续签请求必须带上当前 access token 才比得上。
+  解出来的载荷只用于比对，**绝不允许**用于授权或签发。
 - **设备**：`utils/get_device.py` 用 UA+IP 的 SHA-256 做标识，`DeviceTypeChoices` 分 PC/MOBILE，
   上限取 `DEVICE_CONFIG`（默认各 5），超限先清过期再淘汰最旧。
 - **数据作用域**：`utils/scoped_query.get_scoped_queryset(model, user, scope, entity_type)` 与

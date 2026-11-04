@@ -7,6 +7,20 @@
 
 ## [Unreleased]
 
+### Security
+
+- **续签身份一致性护栏**（`auth_module/views/auth_views.py`、`core/errors/codes.py` 新增 `-401007`）：
+  续签端点是匿名的，"这次续签属于谁"过去完全由 cookie 里那枚 refresh token 决定，而请求头携带的
+  access token（按设计就是过期的一枚）没人比对。两者属主不一致时，这次续签会把标签页的执行身份
+  静默换成另一个人——界面仍显示原来的名字，数据却全按另一个人的可见范围出。现在不一致就拒发令牌、
+  作废那枚旧 cookie 并告警：把一次静默换人变成一次看得见的重登。护栏只读载荷不验签，也不拿它授权
+  或签发；任一侧解不出来时**跳过比对**而不是拒绝，避免把正常会话锁死。配套：前端续签请求带上当前
+  access token 供比对。
+- **refresh cookie 改会话级**（不写 `Max-Age`/`Expires`）：访问令牌只存 `sessionStorage`（每页签一份、
+  重启即没），新标签页要靠这枚 cookie 静默续一次会话；写成 7 天持久会连带把"重启浏览器必须重新登录"
+  这条既有语义静默废掉——两个要求只有"会话级 cookie + 每页签一份的 access token"能同时满足。
+  `HttpOnly`/`SameSite=Strict`/`path` 全部保留，新增用例把这三项与"作废时 path 必须一致"一起钉住。
+
 ### Fixed
 
 - **Python2 风格 `except A, B:` 共 6 处**：`core/hashers.py`、`auth_module/services.py`、`core/management/commands/init_system.py`、`resource_module/views/dict_views.py`、`utils/cache_service.py`、`utils/mcp_client.py` 改为 `except (A, B):`，修复模块导入即 SyntaxError、模板后端无法启动的问题。

@@ -7,6 +7,8 @@ __all__ = [
     "UserAuthCodesView",
 ]
 
+import base64
+import json
 import logging
 
 from django.conf import settings
@@ -19,9 +21,11 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.settings import api_settings
 
 from apps.auth_module.models import Device
 from apps.auth_module.services import AuthService
+from apps.auth_module.tokens import AccessTokenWithRoles
 from apps.core.errors.codes import Errcode
 from apps.core.response import resp
 from apps.rbac_module.services import RBACService
@@ -32,24 +36,82 @@ from .base_views import AuthBaseViewMixin
 logger = logging.getLogger(__name__)
 
 _REFRESH_COOKIE = "refresh_token"
-_REFRESH_MAX_AGE = 7 * 86400  # 7 days
 _REFRESH_PATH = "/api/auth/refresh"
 
 
 def _set_refresh_cookie(response: Response, token: str):
+    # **会话级**（不写 max_age / expires）：随浏览器进程结束而消失。
+    # 访问令牌只存 sessionStorage（每页签一份、重启即没），新标签页要靠这枚 cookie 静默续一次
+    # 会话；但若把 cookie 写成 7 天持久，"重启浏览器必须重新登录"这条既有语义就会被静默废掉。
+    # 两个要求只有"会话级 cookie + 每页签一份的 access token"能同时满足。
     response.set_cookie(
         _REFRESH_COOKIE,
         token,
         httponly=True,
         secure=settings.REFRESH_COOKIE_SECURE,
         samesite="Strict",
-        max_age=_REFRESH_MAX_AGE,
         path=_REFRESH_PATH,
     )
 
 
 def _delete_refresh_cookie(response: Response):
     response.delete_cookie(_REFRESH_COOKIE, path=_REFRESH_PATH)
+
+
+def _normalize_user_key(value) -> str | None:
+    """把 `user_id` 声明归一成可比较的字符串键。
+
+    同一个声明有两种形态：simplejwt 轮换出来的 access token 给的是字符串（`'1'`），
+    客户端携带的那枚给的是整数（`1`）。直接比原值会产生**假不一致**，后果是每次正常
+    续签都被判成串号、把所有用户踢下线。取不到或形态非法时返回 None（=无法比对）。
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _claimed_user_id_from_request(request) -> str | None:
+    """取请求头里那枚 access token 声称的 `user_id`（pk 的字符串形态），**仅用于身份比对**。
+
+    不验签、不校验过期：续签端点是匿名的，且此刻携带的 access token 按设计就是已经
+    过期的那一枚（正因为过期才会来续签）。它只是客户端"我认为当前会话是谁"的声明，
+    判断"cookie 属于谁"的依据是 serializer 完整验签过的 refresh token——两者对不上就
+    说明这次续签会把标签页的执行身份换成另一个人。
+
+    ⚠ 解出来的载荷**绝不允许**用于授予访问权限或签发 token，否则就退回"拿未验签载荷
+    换有效签名"那类漏洞（见 tests/test_token_validate.py 的回归锚点）。
+    """
+    header = request.META.get("HTTP_AUTHORIZATION", "")
+    if not header.startswith("Bearer "):
+        return None
+    parts = header[7:].split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        payload = parts[1]
+        payload += "=" * (-len(payload) % 4)
+        claimed = json.loads(base64.urlsafe_b64decode(payload)).get(api_settings.USER_ID_CLAIM)
+    except Exception:  # noqa: BLE001 — 解不出载荷按"无法比对"处理，不能因此拒绝合法续签
+        return None
+    return _normalize_user_key(claimed)
+
+
+def _cookie_owner_id(access_token_str) -> str | None:
+    """取这枚 cookie 的属主 pk（字符串形态，与上面同型才能比）。
+
+    来源是 serializer 刚验签并轮换出来的 access token（本进程用自家 SIGNING_KEY 签出，
+    验签必然通过），所以它是可信的"cookie 属于谁"。取不到就返回 None——宁可不做比对，
+    也不能因为这道护栏把合法续签拒掉。
+    """
+    if not access_token_str:
+        return None
+    try:
+        token = AccessTokenWithRoles(str(access_token_str))
+    except Exception:  # noqa: BLE001
+        logger.warning("续签护栏：轮换后的 access token 解不开，跳过比对")
+        return None
+    return _normalize_user_key(token.get(api_settings.USER_ID_CLAIM))
 
 
 class LoginView(AuthBaseViewMixin, APIView):
@@ -136,13 +198,29 @@ class RefreshView(AuthBaseViewMixin, APIView):
             raise InvalidToken(e.args[0]) from e
         data = serializer.validated_data
 
+        # ── 身份一致性护栏 ────────────────────────────────
+        # cookie 属主取自上面刚验签轮换出来的 access token（可信），请求头里那枚只是客户端
+        # "我认为当前会话是谁"的声明（按设计就是过期的一枚，不验签）。两者对不上，就说明
+        # 这次续签会把整个标签页的执行身份换成另一个人：界面仍显示原来的名字，数据却全按
+        # 另一个人的可见范围出——"登录 A、过一会儿变成 B"正是这么来的。这里拒绝签发并把
+        # 那枚旧 cookie 作废，让这台浏览器只剩"重新登录"一条路：把一次静默换人变成一次
+        # 看得见的重登。
+        owner_id = _cookie_owner_id(data.get("access"))
+        claimed_id = _claimed_user_id_from_request(request)
+        if owner_id is not None and claimed_id is not None and claimed_id != owner_id:
+            logger.warning("续签身份不一致，拒绝签发：cookie 属主=%s 客户端声称=%s", owner_id, claimed_id)
+            mismatch_resp = resp(
+                code=Errcode.AUTH_IDENTITY_MISMATCH, msg="会话身份不一致，请重新登录"
+            )
+            _delete_refresh_cookie(mismatch_resp)
+            return mismatch_resp
+
         # 刷新成功后更新 Device 记录的 token_jti
         device_identifier = request.headers.get("X-Device-Identifier")
         new_refresh = data.get("refresh")
         if device_identifier and new_refresh:
             from typing import cast
 
-            from rest_framework_simplejwt.settings import api_settings
             from rest_framework_simplejwt.state import token_backend
             from rest_framework_simplejwt.tokens import Token
 
