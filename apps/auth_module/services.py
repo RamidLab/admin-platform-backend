@@ -1,5 +1,6 @@
 __all__ = ["AuthService"]
 
+import logging
 from typing import cast
 
 from django.conf import settings
@@ -15,6 +16,8 @@ from apps.core.errors.codes import Errcode
 from apps.core.errors.exceptions import BusinessException
 from apps.rbac_module.services import RBACService
 from utils.get_device import get_device
+
+logger = logging.getLogger(__name__)
 
 device_config = settings.DEVICE_CONFIG
 
@@ -182,4 +185,8 @@ class AuthService:
         except TokenError as e:
             if str(e) == "Token is blacklisted":
                 return True
-            raise BusinessException(Errcode.AUTH_TOKEN_INVALID, f"注销失败: {str(e)}")
+            # 原文只进日志：这条 message 会直接上屏
+            logger.warning("注销时令牌处理失败: %s", str(e))
+            raise BusinessException(
+                Errcode.AUTH_TOKEN_INVALID, "注销失败，请重新登录"
+            ) from e

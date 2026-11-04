@@ -95,8 +95,9 @@ class RBACService:
 
             return perms
         except Exception as e:
-            logger.error("获取用户 %s 权限时发生数据库错误: %s", user_id, str(e))
-            raise BusinessException(Errcode.FAIL, f"获取用户权限失败: {str(e)}")
+            # 原文只进日志：BusinessException 的 message 会被全局处理器直接放上屏
+            logger.exception("获取用户 %s 权限时发生数据库错误: %s", user_id, str(e))
+            raise BusinessException(Errcode.FAIL, "获取用户权限失败，请稍后重试或联系管理员") from e
 
     @staticmethod
     def _get_permissions_from_cache(user_id: int) -> dict:
@@ -200,7 +201,9 @@ class RBACService:
                 return perms[permission_code]["data_scope"]
             return ""
         except Exception as e:
+            # 原文进日志：这条 message 会直接上屏
+            logger.exception("获取用户权限数据范围失败 code=%s", permission_code)
             raise BusinessException(
                 Errcode.RBAC_POLICY_LOAD_FAILED,
-                msg=f"获取用户权限数据范围时发生错误: {str(e)}",
-            )
+                "获取用户权限数据范围时发生错误，请重试或联系管理员",
+            ) from e
