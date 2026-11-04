@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-04
+
 ### Security
 
 - **续签身份一致性护栏**（`auth_module/views/auth_views.py`、`core/errors/codes.py` 新增 `-401007`）：
@@ -23,6 +25,9 @@
 
 ### Fixed
 
+- **容器健康检查打在没有路由的根路径**：每 15s 只在访问日志里留一条 404。改打 `/api/auth/validate`
+  （不带凭证回 401 即证明进程与认证链都活着），并删掉日志跳过名单里全仓不存在的 `/api/auth/health`
+  幽灵路径；编排文件里同时记下"validate 刻意不进请求日志，要数它的到达量得看容器 TCP 计数"。
 - **异常原文不再登上用户可见消息**（`rbac_module/services.py` 两处、`auth_module/services.py` 一处）：
   `except ... as e` 兜住的是任何东西（`KeyError` 的 repr、驱动连同一整段 SQL 抛出的串、内部 URL），
   拼进 `msg=` 就是把它上屏。统一改为原文进日志（`logger.exception` 带栈）+ 本模块自撰的可操作句。
@@ -105,5 +110,6 @@
   移除代码从未读取的占位项；`README.md` 的环境变量表按 `os.environ` 实读清单重写
   （包括"环境变量不会被自动加载，需 `uv run --env-file` 或部署侧 env 注入"这一事实）。
 
-[unreleased]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.0...HEAD
+[unreleased]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/RamidLab/admin-platform-backend/releases/tag/v0.1.0

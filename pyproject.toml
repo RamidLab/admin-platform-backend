@@ -1,6 +1,6 @@
 [project]
 name = "service-backend"
-version = "0.1.0"
+version = "0.1.1"
 description = "Generic Django 6 + DRF admin platform backend template (auth / RBAC / file / menu / Celery)"
 requires-python = ">=3.14"
 dependencies = [

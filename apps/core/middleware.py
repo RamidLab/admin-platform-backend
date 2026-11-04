@@ -34,8 +34,8 @@ class RequestLogMiddleware:
         elapsed_ms = int((time.perf_counter() - start) * 1000)
 
         path = request.path
-        # 跳过高频健康检查和 token 校验日志
-        if path in ("/api/auth/validate", "/api/auth/health"):
+        # 跳过高频内部端点的日志（validate 被 MCP/健康检查反复打，逐条记录只是噪声）
+        if path == "/api/auth/validate":
             return response
 
         user = getattr(request, "user", None)
