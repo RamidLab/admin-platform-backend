@@ -7,6 +7,24 @@
 
 ## [Unreleased]
 
+### Added
+
+- **运行期要的码与播种器登记的码之间有了覆盖守卫**（[`apps/core/tests/test_permission_code_coverage.py`](apps/core/tests/test_permission_code_coverage.py)）：
+  两边都用生产代码自己算（运行期 `PermCode.get`、播种侧 `init_permissions` 真实入库的结果），
+  测试里重实现一遍"GET→list / OWN→retrieve"只会跟着写它的人一起错。
+  本仓实测范围是四个视图八个动作（示例域的两个商品视图在装 `ActionPermission` 的名单里；
+  管理端视图停在 `IsStaffPermission`，码只决定前端显隐），下限刻意取 3——那是派生项目删掉示例域后剩下的数量。
+  两轮变异各只咬预期的红并**点名到码**：撤 `view_type="OWN"` ⇒ 报 `AC_031001`；
+  把播种器的 PERSONAL 分支改成登记 list ⇒ 主判据与负控同红并报 `AC_101002`/`AC_031002`。
+
+### Fixed
+
+- **`/api/rbac/codes` 对非超管是永久 403**：播种器对 `scope_type="PERSONAL"` 的视图只登记 retrieve 码
+  （`AC_031002`），而 `PermCode.get` 在视图没声明 `view_type="OWN"` 时按 GET→list 要 `AC_031001`——
+  那枚码在权限表里根本不存在，也就无法授予任何角色；超管走 `is_superuser` 旁路，所以这处不一致一直没露头。
+  [`permission_views.py`](apps/rbac_module/views/permission_views.py) 补上 `view_type = "OWN"`。
+  这条是在把它当底座的新项目上做活体验收时撞出来的，修法与守卫一起回传。
+
 ## [0.1.1] - 2026-11-04
 
 ### Security

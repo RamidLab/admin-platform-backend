@@ -20,6 +20,11 @@ class UserPermissionsView(BaseViewMixin, APIView):
 
     scope_type = "PERSONAL"
     category = "PERM_MGMT"
+    # 返回的就是"当前用户自己的"权限集 ⇒ 必须声明 OWN：
+    # `init_permissions` 对 PERSONAL 视图只登记 retrieve 码（AC_031002），
+    # 而 `PermCode` 在没有 view_type 时按 GET→list（AC_031001）要码 ——
+    # 两边不一致时这枚码谁都拿不到，除超管外该接口永久 403。
+    view_type = "OWN"
 
     authentication_classes = [JWTAuthentication]
     permission_classes = [ActionPermission]
