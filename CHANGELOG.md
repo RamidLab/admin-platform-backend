@@ -24,6 +24,23 @@
   那枚码在权限表里根本不存在，也就无法授予任何角色；超管走 `is_superuser` 旁路，所以这处不一致一直没露头。
   [`permission_views.py`](apps/rbac_module/views/permission_views.py) 补上 `view_type = "OWN"`。
   这条是在把它当底座的新项目上做活体验收时撞出来的，修法与守卫一起回传。
+- **校验失败说不出是哪几格**：`custom_exception_handler` 把 DRF 已经算好的字段级错误整条丢掉，
+  任何表单失败到屏上都只剩一句"校验失败"（`data` 恒为 `null`）。现在 `data` 原样带出字段错误、
+  `message` 点出格名（`校验失败：code、name`）。
+  连带一条：原文既然原样上屏，它的语言就成了界面的一部分——`LANGUAGE_CODE` 停在 `en-us` 时屏上印
+  `This field is required.`，改 `zh-hans` 后是「这个字段是必填项。」。
+  连带面量过：simplejwt 的 zh 目录没收录 `Token is blacklisted`，`auth_module/services.py` 里那句按
+  英文原文的比对仍然成立（全仓只有那一处这样比），整仓无回归。
+  用例见 [`apps/core/tests/test_validation_envelope.py`](apps/core/tests/test_validation_envelope.py)。
+- **角色写入逼调用方交出一个读侧永远不会回给的键**：`parent_ids` 声明为 `write_only` 却没关 `required`，
+  于是"读一次详情、改一格、写回去"这条最自然的往返**必然** 422，而 422 又说不出原因（上一条）。
+  改为可选即可——`update()` 本来就把"没给 parents"当作不动层级。
+- **cookie 还在、人已不在时，续签回的是 404**：`TokenRefreshSerializer` 验签时取 `token.user`，
+  账号被删就抛 `User.DoesNotExist`，视图只包了 `TokenError` 那一臂，异常于是落到全局
+  `ObjectDoesNotExist → 404 数据不存在` 的映射上，DEBUG 下还把 ORM 原文念进 `detail`。
+  现在按"这枚凭证不再有效"答复（`401 / -401004 / 会话已失效，请重新登录`）并顺手把那枚 cookie 作废
+  （照身份不一致那臂的做法），免得每个冷页签都拿同一枚死 cookie 再撞一次。
+  用例见 [`apps/auth_module/tests/test_refresh_deleted_user.py`](apps/auth_module/tests/test_refresh_deleted_user.py)。
 
 ## [0.1.1] - 2026-11-04
 

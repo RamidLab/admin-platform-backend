@@ -153,7 +153,11 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
-LANGUAGE_CODE = "en-us"
+# 中文：`custom_exception_handler` 会把 DRF 的字段级原文**原样**放进信封给屏上念，
+# 停在 en-us 时界面就会印 `This field is required.`。
+# 已量过的连带面：simplejwt 的 zh 目录没收录 `Token is blacklisted`，
+# 所以 `apps/auth_module/services.py` 里那句按英文原文比对仍然成立（全仓只有那一处）。
+LANGUAGE_CODE = "zh-hans"
 
 TIME_ZONE = "Asia/Shanghai"
 

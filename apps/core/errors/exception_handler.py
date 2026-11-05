@@ -58,6 +58,7 @@ def custom_exception_handler(exc, context):
     response = drf_exception_handler(exc, context)
     if response is not None:
         msg = None
+        data = None
         if isinstance(exc, drf_exceptions.NotAuthenticated):
             code = Errcode.AUTH_NOT_AUTHENTICATED
             msg = "未登录或缺少凭证"
@@ -77,6 +78,10 @@ def custom_exception_handler(exc, context):
             code = Errcode.RBAC_FORBIDDEN
         elif isinstance(exc, drf_exceptions.ValidationError):
             code = Errcode.CLIENT_VALIDATION_FAILED
+            # DRF 已经把字段级错误算好在 response.data 里：交出去，别让屏上只剩一句"校验失败"
+            data = response.data
+            if isinstance(data, dict) and data:
+                msg = f"校验失败：{'、'.join(str(name) for name in data)}"
         elif isinstance(exc, drf_exceptions.Throttled):
             code = Errcode.AUTH_TOO_MANY_REQUESTS
         elif isinstance(exc, drf_exceptions.NotFound):
@@ -88,7 +93,7 @@ def custom_exception_handler(exc, context):
         else:
             code = Errcode.FAIL
 
-        return resp(code=code, msg=msg, http_status=code.http)
+        return resp(code=code, msg=msg, http_status=code.http, data=data)
 
     # 3) 未处理异常 -> 记录并返回通用服务端错误
     logger.exception("未知错误", exc_info=exc)

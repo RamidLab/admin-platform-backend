@@ -86,6 +86,7 @@ class RoleSerializer(serializers.ModelSerializer):
         source="parents",
         many=True,
         write_only=True,
+        required=False,
         help_text="父级角色 ID 列表",
     )
 

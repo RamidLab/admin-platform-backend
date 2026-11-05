@@ -13,6 +13,7 @@ import logging
 
 from django.conf import settings
 from django.core.cache import cache
+from django.core.exceptions import ObjectDoesNotExist
 from django.middleware.csrf import get_token
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
@@ -196,6 +197,18 @@ class RefreshView(AuthBaseViewMixin, APIView):
         except TokenError as e:
             logger.warning("Refresh token 验证失败: %s (token前8位: %s)", e, refresh_token[:8])
             raise InvalidToken(e.args[0]) from e
+        except ObjectDoesNotExist as e:
+            # 签名与有效期都还成立，只是属主已不在这个库里（账号被删）。
+            # 对调用方这就是"这枚凭证不再有效"，不是"数据不存在"，更不能把 ORM 原文念出去；
+            # 顺手把这枚 cookie 作废（同下面身份不一致那臂），否则每个冷页签都要再撞一次。
+            logger.warning("Refresh token 属主已不存在，按无效令牌处理: %s", e)
+            gone_resp = resp(
+                code=Errcode.AUTH_TOKEN_INVALID,
+                msg="会话已失效，请重新登录",
+                http_status=401,
+            )
+            _delete_refresh_cookie(gone_resp)
+            return gone_resp
         data = serializer.validated_data
 
         # ── 身份一致性护栏 ────────────────────────────────
