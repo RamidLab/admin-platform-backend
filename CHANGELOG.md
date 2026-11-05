@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-11-05
+
 ### Added
 
 - **运行期要的码与播种器登记的码之间有了覆盖守卫**（[`apps/core/tests/test_permission_code_coverage.py`](apps/core/tests/test_permission_code_coverage.py)）：
@@ -145,6 +147,7 @@
   移除代码从未读取的占位项；`README.md` 的环境变量表按 `os.environ` 实读清单重写
   （包括"环境变量不会被自动加载，需 `uv run --env-file` 或部署侧 env 注入"这一事实）。
 
-[unreleased]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.1...HEAD
+[unreleased]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/RamidLab/admin-platform-backend/releases/tag/v0.1.0

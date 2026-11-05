@@ -76,6 +76,16 @@ destroy `06`。已占用模块码：`01` 认证、`02` 资源、`03` RBAC、`09`
 `SUPER_ADMIN` 角色在权限表里的种子码，也是前端 `hasAccessByCodes`/路由过滤的全权通配码；
 **后端 `ActionPermission` 只对 `is_superuser=True` 绕过，并不会在接口侧展开 `AC_000000`**。
 
+**哪些接口真被 `AC_*` 挡（本仓实测）**：只有显式覆写 `permission_classes = [ActionPermission]` 的视图——
+带着示例域是四个视图八个动作（用户资料 GET+PUT、用户权限码 GET、示例商品列表 GET+POST、示例商品详情 GET+PUT+DELETE）；
+用户偏好没声明 `module_code`，`PermCode.get` 对它返回 `None` 直接放行；管理端视图继承
+`AdminBaseViewMixin` 停在 `IsStaffPermission`，权限码对它们只决定前端菜单/按钮显隐，不挡请求。
+`scope_type = "PERSONAL"` 的 GET 视图**必须同时声明 `view_type = "OWN"`**：播种器对这类视图只登记
+retrieve 码，没声明 OWN 时运行期按 `GET→list` 要一枚从不存在的码，该接口对非超管就永久 403
+（超管走旁路，所以单超管实例看不出问题）。这条一致由
+[`apps/core/tests/test_permission_code_coverage.py`](apps/core/tests/test_permission_code_coverage.py)
+守着，两边都用生产代码自己算，不在测试里重实现规则。
+
 ### Response format
 
 `resp(data, code, msg, http_status=None, **extra)` → `{code:int, message:str, data:any}`；
