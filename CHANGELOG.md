@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **公共能力包化**：`core`、`auth_module`、`user_module`、`rbac_module`、`resource_module`、`tenant_module` 迁入 `packages/platform-core`（发行名 `platform-core`，导入路径 `platform_core.*`），根项目改用 uv workspace 路径依赖；迁移文件与 app label 保持不变，模板仍可零外部服务直接运行，并为后续发布私有 PyPI 做准备。
+
 ### Added
 
 - **多租户后端能力**：新增租户模块与平台租户种子，提供租户管理、停用与影响面接口；登录支持租户编码并按租户签发/校验 JWT；用户、部门、角色、数据范围模板与操作审计按租户归属隔离；租户管理员与平台专用端点权限分离；补充租户与系统管理端接口回归用例。
@@ -22,7 +26,7 @@
 - **用户管理增强**：用户列表支持关键字/状态/来源/角色/部门筛选与分页（不带分页参数时保持
   原数组返回兼容旧调用），新增批量启用/停用/分配角色端点与停用账号端点；本地账号创建支持
   邮箱、手机、电话、部门与角色参数。
-- **通用分页工具** [`apps/core/pagination.py`](apps/core/pagination.py)：管理端列表统一
+- **通用分页工具** [`packages/platform-core/platform_core/core/pagination.py`](packages/platform-core/platform_core/core/pagination.py)：管理端列表统一
   `{items, pagination}` 信封。
 
 ### Changed
@@ -37,7 +41,7 @@
 
 ### Added
 
-- **运行期要的码与播种器登记的码之间有了覆盖守卫**（[`apps/core/tests/test_permission_code_coverage.py`](apps/core/tests/test_permission_code_coverage.py)）：
+- **运行期要的码与播种器登记的码之间有了覆盖守卫**（[`packages/platform-core/platform_core/core/tests/test_permission_code_coverage.py`](packages/platform-core/platform_core/core/tests/test_permission_code_coverage.py)）：
   两边都用生产代码自己算（运行期 `PermCode.get`、播种侧 `init_permissions` 真实入库的结果），
   测试里重实现一遍"GET→list / OWN→retrieve"只会跟着写它的人一起错。
   本仓实测范围是四个视图八个动作（示例域的两个商品视图在装 `ActionPermission` 的名单里；
@@ -50,7 +54,7 @@
 - **`/api/rbac/codes` 对非超管是永久 403**：播种器对 `scope_type="PERSONAL"` 的视图只登记 retrieve 码
   （`AC_031002`），而 `PermCode.get` 在视图没声明 `view_type="OWN"` 时按 GET→list 要 `AC_031001`——
   那枚码在权限表里根本不存在，也就无法授予任何角色；超管走 `is_superuser` 旁路，所以这处不一致一直没露头。
-  [`permission_views.py`](apps/rbac_module/views/permission_views.py) 补上 `view_type = "OWN"`。
+  [`permission_views.py`](packages/platform-core/platform_core/rbac_module/views/permission_views.py) 补上 `view_type = "OWN"`。
   这条是在把它当底座的新项目上做活体验收时撞出来的，修法与守卫一起回传。
 - **校验失败说不出是哪几格**：`custom_exception_handler` 把 DRF 已经算好的字段级错误整条丢掉，
   任何表单失败到屏上都只剩一句"校验失败"（`data` 恒为 `null`）。现在 `data` 原样带出字段错误、
@@ -59,7 +63,7 @@
   `This field is required.`，改 `zh-hans` 后是「这个字段是必填项。」。
   连带面量过：simplejwt 的 zh 目录没收录 `Token is blacklisted`，`auth_module/services.py` 里那句按
   英文原文的比对仍然成立（全仓只有那一处这样比），整仓无回归。
-  用例见 [`apps/core/tests/test_validation_envelope.py`](apps/core/tests/test_validation_envelope.py)。
+  用例见 [`packages/platform-core/platform_core/core/tests/test_validation_envelope.py`](packages/platform-core/platform_core/core/tests/test_validation_envelope.py)。
 - **角色写入逼调用方交出一个读侧永远不会回给的键**：`parent_ids` 声明为 `write_only` 却没关 `required`，
   于是"读一次详情、改一格、写回去"这条最自然的往返**必然** 422，而 422 又说不出原因（上一条）。
   改为可选即可——`update()` 本来就把"没给 parents"当作不动层级。
@@ -68,7 +72,7 @@
   `ObjectDoesNotExist → 404 数据不存在` 的映射上，DEBUG 下还把 ORM 原文念进 `detail`。
   现在按"这枚凭证不再有效"答复（`401 / -401004 / 会话已失效，请重新登录`）并顺手把那枚 cookie 作废
   （照身份不一致那臂的做法），免得每个冷页签都拿同一枚死 cookie 再撞一次。
-  用例见 [`apps/auth_module/tests/test_refresh_deleted_user.py`](apps/auth_module/tests/test_refresh_deleted_user.py)。
+  用例见 [`packages/platform-core/platform_core/auth_module/tests/test_refresh_deleted_user.py`](packages/platform-core/platform_core/auth_module/tests/test_refresh_deleted_user.py)。
 
 ## [0.1.1] - 2026-11-04
 
@@ -94,7 +98,7 @@
 - **异常原文不再登上用户可见消息**（`rbac_module/services.py` 两处、`auth_module/services.py` 一处）：
   `except ... as e` 兜住的是任何东西（`KeyError` 的 repr、驱动连同一整段 SQL 抛出的串、内部 URL），
   拼进 `msg=` 就是把它上屏。统一改为原文进日志（`logger.exception` 带栈）+ 本模块自撰的可操作句。
-  新增 `apps/core/tests/test_message_hygiene.py` 两臂：AST 结构守卫（**位置参数形态也算**，只查 `msg=`
+  新增 `packages/platform-core/platform_core/core/tests/test_message_hygiene.py` 两臂：AST 结构守卫（**位置参数形态也算**，只查 `msg=`
   关键字会整类漏掉；`ValidationError` 豁免；豁免名单必须为空）+ 行为证明（真跑一次注销失败臂，断言标记
   没进 `message` 而进了日志——正是这条臂揪出了"该模块没有 logger"的新问题）。
 - **Python2 风格 `except A, B:` 共 6 处**：`core/hashers.py`、`auth_module/services.py`、`core/management/commands/init_system.py`、`resource_module/views/dict_views.py`、`utils/cache_service.py`、`utils/mcp_client.py` 改为 `except (A, B):`，修复模块导入即 SyntaxError、模板后端无法启动的问题。
@@ -107,27 +111,27 @@
 
 ### Added
 
-- **通用底座 `apps/core`**：统一响应信封 `resp()` 与 `Errcode`（值/中文标签/HTTP 状态三元组）、
+- **通用底座 `packages/platform-core/platform_core/core`**：统一响应信封 `resp()` 与 `Errcode`（值/中文标签/HTTP 状态三元组）、
   `BusinessException` + 全局异常处理器、`BaseViewMixin` / `AdminBaseViewMixin`、
   动作级权限 `ActionPermission` + `PermCode`、请求日志中间件、低迭代 PBKDF2 hasher、
   默认角色表与 `init_roles` / `init_permissions` / `init_role_permissions` / `init_route_menu` /
   `init_system` 管理命令。
-- **认证域 `apps/auth_module`**：JWT 双 token（access 响应体 + refresh HttpOnly Cookie）、刷新即
+- **认证域 `packages/platform-core/platform_core/auth_module`**：JWT 双 token（access 响应体 + refresh HttpOnly Cookie）、刷新即
   轮换并拉黑旧值、登出同时拉黑 refresh 与当前 access 的 JTI、只读校验端点
   `/api/auth/validate`（供外部服务转发校验，绝不签发/续签）、权限码下发 `/api/auth/codes`、
   设备指纹与两端分别限量（`Device` + `utils/get_device.py`）。
-- **用户与权限域 `apps/user_module` / `apps/rbac_module`**：`UserInfo` / `Department` /
+- **用户与权限域 `packages/platform-core/platform_core/user_module` / `packages/platform-core/platform_core/rbac_module`**：`UserInfo` / `Department` /
   `UserPreference`、建号信号自动挂 `UserInfo` 与默认档位角色；`Role` / `Permission` /
   `RolePermission` / `RolePermissionScope` / `UserRole` / `RouteMenu` 与按用户主键缓存的
   `RBACService`（信号在事务提交后失效）。
-- **资源域 `apps/resource_module`**：按 URL 锁定类型的受限上传（扩展名白名单 + 角色门，
+- **资源域 `packages/platform-core/platform_core/resource_module`**：按 URL 锁定类型的受限上传（扩展名白名单 + 角色门，
   `FILE_TYPES` 注册表）、`utils/file_service.py` 的临时目录/永久目录/预签名 URL/过期清理、
   `clean_temp_files` 命令、三级作用域数据字典 `DataDict`（`/api/resource/dict`）。
 - **三级数据作用域通用件**：`utils/models.ScopedModel` + `utils/scoped_query.get_scoped_queryset`
   （平台 / 团队（部门树）/ 个人，读写共用同一归属口径，无身份 fail-closed 收敛）。
 - **缓存与后台任务件**：`utils/cache_service.py`（SWR 读路径、三级失效、按数据账户定向失效、
-  注册表 + beat 预热）、`apps/core/task_utils.py`（租约锁与续期、后台服务账号
-  `platform-service`、预热视角用户、内部 token 签发）、`apps/core/tasks.py` 通用预热任务。
+  注册表 + beat 预热）、`packages/platform-core/platform_core/core/task_utils.py`（租约锁与续期、后台服务账号
+  `platform-service`、预热视角用户、内部 token 签发）、`packages/platform-core/platform_core/core/tasks.py` 通用预热任务。
 - **外部服务接入层（默认关闭）**：`settings.MCP_SERVICES` 空注册表 +
   `utils/mcp_client.py` 的 HTTP JSON-RPC proxy 客户端（读写分类重试、SSE/JSON 双解析、
   会话按 `URL + 身份` 隔离、`mcp_health()` 探活）、`init_mcp_permissions` 经

@@ -74,7 +74,7 @@
   // STORAGES.default 切到 storages.backends.s3.S3Storage——**不要保留一个值全空的
   // Storage 段**（那等于启用了一个凭据为空的对象存储后端）。要用就把下面整段取消
   // 注释并填值；不用就一行都不留（此时为 Django 本地存储，
-  // apps/resource_module 的上传接口与 utils/file_service.py 不适用，
+  // packages/platform-core/platform_core/resource_module 的上传接口与 utils/file_service.py 不适用，
   // init_system 的建 Bucket 步骤自动跳过）。
   //
   // "Storage": {

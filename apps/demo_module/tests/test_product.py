@@ -8,9 +8,9 @@ from django.core.cache import caches
 from django.core.management import call_command
 
 from apps.demo_module.models import Product
-from apps.rbac_module.models import Permission, Role, RolePermission, UserRole
 from apps.tests.base import ApiTestCase
 from apps.tests.factories import StaffUserFactory, SuperUserFactory, UserFactory
+from platform_core.rbac_module.models import Permission, Role, RolePermission, UserRole
 
 
 class ProductApiTest(ApiTestCase):

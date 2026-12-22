@@ -16,7 +16,12 @@ def main():
             "available on your PYTHONPATH environment variable? Did you "
             "forget to activate a virtual environment?"
         ) from exc
-    execute_from_command_line(sys.argv)
+    argv = list(sys.argv)
+    # Django 默认从当前目录发现测试，发现不到安装在 packages/platform-core 内的公共包；
+    # 未指定标签时补上 platform_core 与示例业务 apps，保证 `manage.py test` 跑全量。
+    if len(argv) > 1 and argv[1] == "test" and not any(not arg.startswith("-") for arg in argv[2:]):
+        argv.extend(["platform_core", "apps"])
+    execute_from_command_line(argv)
 
 
 if __name__ == "__main__":

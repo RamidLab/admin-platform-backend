@@ -4,7 +4,7 @@ import hashlib
 
 from django.http import HttpRequest
 
-from apps.auth_module.models import DeviceTypeChoices
+from platform_core.auth_module.models import DeviceTypeChoices
 
 
 def get_device(request: HttpRequest):

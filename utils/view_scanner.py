@@ -5,7 +5,7 @@ import inspect
 
 from django.apps import apps
 
-from apps.core.views import BaseViewMixin
+from platform_core.core.views import BaseViewMixin
 
 
 def iter_base_views():

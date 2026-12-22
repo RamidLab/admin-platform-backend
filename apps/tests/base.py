@@ -3,7 +3,7 @@ from django.core.management import call_command
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from apps.rbac_module.models import Role
+from platform_core.rbac_module.models import Role
 
 
 class ApiTestCase(APITestCase):

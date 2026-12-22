@@ -86,19 +86,19 @@ INSTALLED_APPS = [
     "corsheaders",
     "rest_framework_simplejwt",
     "rest_framework_simplejwt.token_blacklist",
-    "apps.core.apps.CoreConfig",
-    "apps.auth_module.apps.AuthConfig",
-    "apps.user_module.apps.UserConfig",
-    "apps.rbac_module.apps.RBACConfig",
-    "apps.tenant_module.apps.TenantModuleConfig",
-    "apps.resource_module.apps.ResourceConfig",
+    "platform_core.core.apps.CoreConfig",
+    "platform_core.auth_module.apps.AuthConfig",
+    "platform_core.user_module.apps.UserConfig",
+    "platform_core.rbac_module.apps.RBACConfig",
+    "platform_core.tenant_module.apps.TenantModuleConfig",
+    "platform_core.resource_module.apps.ResourceConfig",
     "apps.demo_module.apps.DemoConfig",
     "django_celery_results",
     "drf_spectacular",
 ]
 
 MIDDLEWARE = [
-    "apps.core.middleware.RequestLogMiddleware",
+    "platform_core.core.middleware.RequestLogMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -131,7 +131,7 @@ WSGI_APPLICATION = "config.wsgi.application"
 # 慢 CPU 环境：Django 6 默认 PBKDF2 1.2M 迭代在服务器上单次验证 16s+（登录超时），
 # 用低迭代 hasher 降至 10 万次（约 1.3s），旧哈希验证通过后自动重哈希（must_update 机制）
 PASSWORD_HASHERS = [
-    "apps.core.hashers.FastPBKDF2PasswordHasher",
+    "platform_core.core.hashers.FastPBKDF2PasswordHasher",
     "django.contrib.auth.hashers.PBKDF2PasswordHasher",
     "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
     "django.contrib.auth.hashers.Argon2PasswordHasher",
@@ -157,7 +157,7 @@ AUTH_PASSWORD_VALIDATORS = [
 # 中文：`custom_exception_handler` 会把 DRF 的字段级原文**原样**放进信封给屏上念，
 # 停在 en-us 时界面就会印 `This field is required.`。
 # 已量过的连带面：simplejwt 的 zh 目录没收录 `Token is blacklisted`，
-# 所以 `apps/auth_module/services.py` 里那句按英文原文比对仍然成立（全仓只有那一处）。
+# 所以 `packages/platform-core/platform_core/auth_module/services.py` 里那句按英文原文比对仍然成立（全仓只有那一处）。
 LANGUAGE_CODE = "zh-hans"
 
 TIME_ZONE = "Asia/Shanghai"
@@ -185,7 +185,7 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
     ],
-    "EXCEPTION_HANDLER": "apps.core.errors.exception_handler.custom_exception_handler",
+    "EXCEPTION_HANDLER": "platform_core.core.errors.exception_handler.custom_exception_handler",
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
@@ -196,7 +196,7 @@ SIMPLE_JWT = {
     "BLACKLIST_AFTER_ROTATION": True,  # 旧 Token 加入黑名单
     "ALGORITHM": "HS256",
     "SIGNING_KEY": JWT_SIGNING_KEY,
-    "AUTH_TOKEN_CLASSES": ("apps.auth_module.tokens.AccessTokenWithRoles",),
+    "AUTH_TOKEN_CLASSES": ("platform_core.auth_module.tokens.AccessTokenWithRoles",),
 }
 
 try:
@@ -321,7 +321,7 @@ if LDAP_ENABLED:
 # LDAP 启用时域账号优先、本地账号兜底；未启用时只走本地账号
 _auth_backends: list[str] = ["django.contrib.auth.backends.ModelBackend"]
 if LDAP_ENABLED:
-    _auth_backends.insert(0, "apps.auth_module.backends.CustomLDAPBackend")
+    _auth_backends.insert(0, "platform_core.auth_module.backends.CustomLDAPBackend")
 AUTHENTICATION_BACKENDS = tuple(_auth_backends)
 
 # ══════════════════════════════════════════════════════════════════
@@ -467,7 +467,7 @@ LOGGING = {
         },
     },
     "loggers": {
-        # 请求审计日志（apps.core.middleware.RequestLogMiddleware 写）
+        # 请求审计日志（platform_core.core.middleware.RequestLogMiddleware 写）
         "service.request": {
             "handlers": ["console"],
             "level": "INFO",

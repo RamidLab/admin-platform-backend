@@ -6,6 +6,8 @@
 
 ## Stack
 
+代码分层：**公共能力**在 `packages/platform-core`（发行名 `platform-core`，导入路径 `platform_core.*`，uv workspace 路径依赖，后续发布私有 PyPI）；**项目侧**示例业务与共享测试留在 `apps/`。业务项目只依赖版本化 `platform-core`，不直接改包内源码；业务字段扩展用独立 profile 模型。
+
 Python 3.14 · Django 6.0 · DRF 3.17 · SimpleJWT（双 token + blacklist）· Celery 5（Redis broker，
 结果落 django-celery-results）· Redis（可选）· PostgreSQL / SQLite · MinIO/S3（可选）·
 drf-spectacular。包管理：**uv**（`uv.lock` 入库）。可选增强：`uv sync --extra ldap`。
@@ -49,7 +51,7 @@ drf-spectacular。包管理：**uv**（`uv.lock` 入库）。可选增强：`uv 
 | Command | Notes |
 |---|---|
 | `uv run python manage.py runserver` | `:8000`，API 前缀 `/api/` |
-| `uv run python manage.py test` | SQLite；`apps.auth_module` 之类可单跑 |
+| `uv run python manage.py test` | SQLite；`platform_core.auth_module` 之类可单跑 |
 | `uv run python manage.py check` | 唯一预期告警：SQLite 的 `models.W047`（nulls_distinct） |
 | `uv run python manage.py init_system` | 全量初始化（幂等） |
 | `uv run python manage.py init_permissions` | 扫视图 → `AC_*`（增量补种，可反复跑） |
@@ -79,7 +81,7 @@ drf-spectacular。包管理：**uv**（`uv.lock` 入库）。可选增强：`uv 
 menu `00` / list `01` / retrieve `02` / create `03` / update `04` / partial_update `05` /
 destroy `06`。已占用模块码：`01` 认证、`02` 资源、`03` RBAC、`09` 数据字典、`10` 用户、
 `20` 示例商品。两类码同存 `rbac_module_permission`（`is_system=True`，靠前缀区分），运行时都走
-`apps/core/permissions.ActionPermission` + `utils/get_perm_code.PermCode`；视图没声明
+`packages/platform-core/platform_core/core/permissions.ActionPermission` + `utils/get_perm_code.PermCode`；视图没声明
 `module_code`/`submodule_code` 时 `PermCode.get()` 返回 None = 放行。`AC_000000` 是
 `SUPER_ADMIN` 角色在权限表里的种子码，也是前端 `hasAccessByCodes`/路由过滤的全权通配码；
 **后端 `ActionPermission` 只对 `is_superuser=True` 绕过，并不会在接口侧展开 `AC_000000`**。
@@ -91,13 +93,13 @@ destroy `06`。已占用模块码：`01` 认证、`02` 资源、`03` RBAC、`09`
 `scope_type = "PERSONAL"` 的 GET 视图**必须同时声明 `view_type = "OWN"`**：播种器对这类视图只登记
 retrieve 码，没声明 OWN 时运行期按 `GET→list` 要一枚从不存在的码，该接口对非超管就永久 403
 （超管走旁路，所以单超管实例看不出问题）。这条一致由
-[`apps/core/tests/test_permission_code_coverage.py`](apps/core/tests/test_permission_code_coverage.py)
+[`packages/platform-core/platform_core/core/tests/test_permission_code_coverage.py`](packages/platform-core/platform_core/core/tests/test_permission_code_coverage.py)
 守着，两边都用生产代码自己算，不在测试里重实现规则。
 
 ### Response format
 
 `resp(data, code, msg, http_status=None, **extra)` → `{code:int, message:str, data:any}`；
-`Errcode` 三元组携带中文标签与 HTTP 状态；`apps/core/errors/exception_handler.py` 把
+`Errcode` 三元组携带中文标签与 HTTP 状态；`packages/platform-core/platform_core/core/errors/exception_handler.py` 把
 `BusinessException` / DRF 异常 / `ObjectDoesNotExist` / 未知异常统一收口成同形状。
 
 ### File storage
@@ -107,8 +109,8 @@ retrieve 码，没声明 OWN 时运行期按 `GET→list` 要一枚从不存在�
 后端由 `.config.json5` 的 `Storage` 段决定：该段存在且非空 ⇒ `STORAGES.default` 切到
 S3/MinIO（`utils/file_service.py`、受限上传接口、`init_system` 的建 Bucket 步骤随之可用）；
 没有该段则是 Django 默认本地存储，上述对象存储能力不启用。
-`apps/resource_module` 的上传接口按 **URL 路径**锁定文件类型（扩展名白名单 + 角色门，
-注册表在 `apps/resource_module/config.py` 的 `FILE_TYPES`），请求体改不了类型。
+`platform_core.resource_module` 的上传接口按 **URL 路径**锁定文件类型（扩展名白名单 + 角色门，
+注册表在 `packages/platform-core/platform_core/resource_module/config.py` 的 `FILE_TYPES`），请求体改不了类型。
 
 ### Role → permission auto-assignment
 
@@ -122,7 +124,7 @@ S3/MinIO（`utils/file_service.py`、受限上传接口、`init_system` 的建 B
 | USER / GUEST | USER_MGMT + SYSTEM_CFG 读，data_scope=OWN |
 | AUDITOR | 上述读码中仅 action=02（详情），OWN |
 | EXTERNAL | 空集，由管理员按需分配 |
-| DATA_REVIEWER / PLATFORM_SERVICE | 不在该命令里：前者由界面授予，后者 `apps/core/task_utils.py` 首次使用时幂等创建并按外部服务前缀授 ALL |
+| DATA_REVIEWER / PLATFORM_SERVICE | 不在该命令里：前者由界面授予，后者 `packages/platform-core/platform_core/core/task_utils.py` 首次使用时幂等创建并按外部服务前缀授 ALL |
 
 外部服务码的分级在 `init_mcp_permissions` 里按末两位动作码算（读 `01/02/08`）。
 
@@ -144,9 +146,9 @@ S3/MinIO（`utils/file_service.py`、受限上传接口、`init_system` 的建 B
   上限取 `DEVICE_CONFIG`（默认各 5），超限先清过期再淘汰最旧。
 - **数据作用域**：`utils/scoped_query.get_scoped_queryset(model, user, scope, entity_type)` 与
   写入侧 `owner_id` 口径一致：personal = 用户 pk、team = **部门 id**（部门树来自
-  `apps/core.roles.user_team_ids`）、platform = NULL；`scope` 参数只收敛"看哪一档"，绝不放松归属。
+  `packages/platform-core/platform_core/core.roles.user_team_ids`）、platform = NULL；`scope` 参数只收敛"看哪一档"，绝不放松归属。
 - **缓存**：`utils/cache_service.py`（SWR + 三级失效 + 账户定向失效 + 注册表预热）；预热任务
-  `apps.core.tasks.refresh_cache_task` 由 beat 跑。
+  `platform_core.core.tasks.refresh_cache_task` 由 beat 跑。
 - **MCP 客户端**：`utils/mcp_client.py` 的 `call_mcp(service, tool, token=... | user=...)`；
   默认 30s 超时、读重试 3 次、写重试 0；会话缓存键必须是 `URL + 身份`（`_session_key`）。
 - **日志**：`service.request`（请求）/ `service.audit`（业务审计）；`RequestLogMiddleware`
@@ -170,7 +172,7 @@ S3/MinIO（`utils/file_service.py`、受限上传接口、`init_system` 的建 B
   命令（它自身按 `(title, name, path, parent)` 幂等）。权限与角色权限则是增量补种，可反复跑。
 - **`resp()` 的关键字是 `msg`**：传 `message=...` 会被并入响应体（覆盖同名字段），不报错但不是
   约定用法。
-- **LDAP 只作为可选 extra**：`apps/auth_module/backends.py` 顶层 import `ldap`，未装 extra 时
+- **LDAP 只作为可选 extra**：`packages/platform-core/platform_core/auth_module/backends.py` 顶层 import `ldap`，未装 extra 时
   Django 根本不会装载该路径（不入 `AUTHENTICATION_BACKENDS`），不要把它当硬依赖；
   本地账户（`UserInfo.auth_source=LOCAL`）在 LDAP 后端里被显式跳过、回落 `ModelBackend`。
 - **`.config.json5` 缺失是合法状态**：`Permission`/`Device` 有代码默认、`Storage`/`Base`/`AD`
@@ -183,7 +185,7 @@ S3/MinIO（`utils/file_service.py`、受限上传接口、`init_system` 的建 B
   批量改动一律用文件工具逐文件处理。
 - **Windows Celery**：`.venv\Scripts\celery.exe` 是 uv trampoline，启动会失败，
   用 `python.exe -m celery` 代替（`scripts/dev.ps1` 已这么做）。
-- **慢 CPU 上的登录**：`apps/core/hashers.py` 把 PBKDF2 降到 `PBKDF2_ITERATIONS`（默认 10 万）
+- **慢 CPU 上的登录**：`packages/platform-core/platform_core/core/hashers.py` 把 PBKDF2 降到 `PBKDF2_ITERATIONS`（默认 10 万）
   次并在验证通过后自动重哈希；`gunicorn --preload` 下不要开 `PERM_SYNC=1` 让多 worker 并发同步
   权限，权限码由入口命令一次写好。
 - **`UserInfo` 与默认角色由信号自动建**：`User` 保存即建 `UserInfo` 并按
@@ -200,15 +202,16 @@ S3/MinIO（`utils/file_service.py`、受限上传接口、`init_system` 的建 B
 - 基类与工厂：`apps/tests/base.py`（`ApiTestCase`）、`apps/tests/factories.py`；
   示例样板看 `apps/demo_module/tests/test_product.py`（正向 CRUD + 权限闭环：无码 403 →
   授权并清缓存后 200）。
-- 认证类回归在 `apps/auth_module/tests/`（登录/刷新/黑名单/伪造 token、MCP 客户端单测与集成）。
+- 认证类回归在 `packages/platform-core/platform_core/auth_module/tests/`（登录/刷新/黑名单/伪造 token、MCP 客户端单测与集成）。
 
 ## Apps
 
 | App | module_code | Purpose |
 |---|---|---|
-| `apps/core` | — | resp/Errcode/异常处理、`BaseViewMixin`、`ActionPermission`、中间件、hasher、管理命令、Celery 通用任务与 `task_utils`、默认角色表 |
-| `apps/auth_module` | `01` | 登录/登出/刷新/只读校验/权限码接口、`Device`、可选 LDAP 后端与角色对齐 |
-| `apps/user_module` | `10` | `UserInfo`/`Department`/`UserPreference`、建号信号、本地账号管理、部门树 |
-| `apps/rbac_module` | `03` | `Role`/`Permission`/`RolePermission(+Scope)`/`UserRole`/`RouteMenu`、`RBACService`、菜单下发接口 |
-| `apps/resource_module` | `02`（上传）/ `09`（字典） | 类型受限上传、`DataDict` 三级作用域、临时文件清理命令 |
-| `apps/demo_module` | `20` | 示例商品域：新模块照抄这里，做完从 `INSTALLED_APPS` 摘掉 |
+| `platform_core.core` | — | resp/Errcode/异常处理、`BaseViewMixin`、`ActionPermission`、中间件、hasher、管理命令、Celery 通用任务与 `task_utils`、默认角色表 |
+| `platform_core.auth_module` | `01` | 登录/登出/刷新/只读校验/权限码接口、`Device`、可选 LDAP 后端与角色对齐 |
+| `platform_core.user_module` | `10` | `UserInfo`/`Department`/`UserPreference`、建号信号、本地账号管理、部门树 |
+| `platform_core.rbac_module` | `03` | `Role`/`Permission`/`RolePermission(+Scope)`/`UserRole`/`RouteMenu`、`RBACService`、菜单下发接口 |
+| `platform_core.resource_module` | `02`（上传）/ `09`（字典） | 类型受限上传、`DataDict` 三级作用域、临时文件清理命令 |
+| `apps.demo_module` | `20` | 示例商品域：新模块照抄这里，做完从 `INSTALLED_APPS` 摘掉 |
+| `platform_core.tenant_module` | — | 租户管理、登录租户编码、租户隔离与平台/租户管理员边界 |

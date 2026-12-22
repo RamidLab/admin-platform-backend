@@ -42,7 +42,9 @@ else:
 
 # 媒体文件保存路径
 MEDIA_URL = ""  # 云存储链接
-MEDIA_ROOT = os.path.join(BASE_DIR, "apps", "user_module", "media")  # 文件系统上的实际路径
+MEDIA_ROOT = os.path.join(
+    BASE_DIR, "packages", "platform-core", "platform_core", "user_module", "media"
+)  # 文件系统上的实际路径
 
 # ===== 日志管理 =====
 # LDAP 是可选增强：未安装 extra 或未配 Base 段时 base 不注册该 logger。

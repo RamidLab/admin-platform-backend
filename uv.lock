@@ -2,6 +2,12 @@ version = 1
 revision = 3
 requires-python = ">=3.14"
 
+[manifest]
+members = [
+    "platform-core",
+    "service-backend",
+]
+
 [[package]]
 name = "amqp"
 version = "5.3.1"
@@ -496,6 +502,42 @@ wheels = [
 ]
 
 [[package]]
+name = "platform-core"
+version = "0.1.0"
+source = { editable = "packages/platform-core" }
+dependencies = [
+    { name = "boto3" },
+    { name = "botocore" },
+    { name = "celery" },
+    { name = "django" },
+    { name = "django-redis" },
+    { name = "djangorestframework" },
+    { name = "djangorestframework-simplejwt" },
+    { name = "redis" },
+]
+
+[package.optional-dependencies]
+ldap = [
+    { name = "django-auth-ldap" },
+    { name = "python-ldap" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "boto3", specifier = ">=1.43.59" },
+    { name = "botocore", specifier = ">=1.43.59" },
+    { name = "celery", specifier = ">=5.6.3" },
+    { name = "django", specifier = ">=6.0.7" },
+    { name = "django-auth-ldap", marker = "extra == 'ldap'", specifier = ">=5.2.0" },
+    { name = "django-redis", specifier = ">=7.0.0" },
+    { name = "djangorestframework", specifier = ">=3.17.0" },
+    { name = "djangorestframework-simplejwt", specifier = ">=5.5.0" },
+    { name = "python-ldap", marker = "extra == 'ldap'", specifier = "==3.4.7" },
+    { name = "redis", specifier = ">=7.4.1,<8.0" },
+]
+provides-extras = ["ldap"]
+
+[[package]]
 name = "prompt-toolkit"
 version = "3.0.53"
 source = { registry = "https://pypi.org/simple" }
@@ -759,6 +801,7 @@ dependencies = [
     { name = "gunicorn" },
     { name = "httpx" },
     { name = "json5" },
+    { name = "platform-core" },
     { name = "psycopg2-binary" },
     { name = "redis" },
 ]
@@ -796,6 +839,7 @@ requires-dist = [
     { name = "gunicorn", specifier = ">=23.0.0" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "json5", specifier = ">=0.12.0" },
+    { name = "platform-core", editable = "packages/platform-core" },
     { name = "psycopg2-binary", specifier = ">=2.9.10" },
     { name = "python-ldap", marker = "extra == 'ldap'", specifier = "==3.4.7" },
     { name = "redis", specifier = ">=7.4.1,<8.0" },

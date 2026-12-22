@@ -51,7 +51,18 @@ SKIP_DIRS = {
 }
 # 不参与内容替换的文件：锁文件（重新生成）、二进制/数据文件、本脚本自身
 SKIP_FILES = {"uv.lock", ".prefab_compat_version", "rename_project.py"}
-SKIP_SUFFIXES = {".sqlite3", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".zip", ".pdf"}
+SKIP_SUFFIXES = {
+    ".sqlite3",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".ico",
+    ".woff",
+    ".woff2",
+    ".zip",
+    ".pdf",
+}
 
 IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 
@@ -124,7 +135,7 @@ def main() -> int:
     for path in iter_text_files():
         try:
             text = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
+        except UnicodeDecodeError, OSError:
             continue  # 非文本文件跳过
         new_text, hits = text, 0
         for old, new in replacements:

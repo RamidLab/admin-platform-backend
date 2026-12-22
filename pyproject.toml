@@ -4,6 +4,7 @@ version = "0.2.0"
 description = "Generic Django 6 + DRF admin platform backend template (auth / RBAC / file / menu / Celery)"
 requires-python = ">=3.14"
 dependencies = [
+    "platform-core",
     "django>=6.0.7",
     "djangorestframework>=3.17.0",
     "djangorestframework-simplejwt>=5.5.0",
@@ -25,6 +26,12 @@ dependencies = [
 # LDAP / AD 域账号是可选增强：不装也能跑（本地账号 + ModelBackend 登录）。
 # 需要时：uv sync --extra ldap
 #   Windows 上 python-ldap 需要预编译 wheel，先跑 scripts/install_python_ldap.ps1 准备依赖。
+[tool.uv.workspace]
+members = ["packages/platform-core"]
+
+[tool.uv.sources]
+platform-core = { workspace = true }
+
 [project.optional-dependencies]
 ldap = [
     "django-auth-ldap>=5.2.0",
@@ -66,7 +73,7 @@ ignore = ["E501"]  # line-too-long handled by formatter
 extend-ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["apps", "config", "utils"]
+known-first-party = ["apps", "config", "platform_core", "utils"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -76,4 +83,5 @@ skip-magic-trailing-comma = false
 [tool.ruff.lint.per-file-ignores]
 "**/migrations/*.py" = ["ALL"]
 "config/settings/*.py" = ["F403", "F405"]
-"apps/*/apps.py" = ["F401"]  # apps.py 仅做配置声明，导入即注册
+"apps/*/apps.py" = ["F401"]
+"packages/platform-core/platform_core/*/apps.py" = ["F401"]  # apps.py 仅做配置声明，导入即注册

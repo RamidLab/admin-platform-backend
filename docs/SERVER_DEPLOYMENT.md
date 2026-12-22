@@ -246,5 +246,5 @@ python -m celery -A config beat   -l INFO
 | 前端刷新后仍 401 | cookie 没带上：确认走 HTTPS、前端与 API 同源（`SameSite=Strict`）、`Path` 命中 `/api/auth/refresh` |
 | Redis 连不上 | 权限/会话退回内存与 DB 会话，功能不中断但多实例间不共享；`utils/cache_service` 的主动失效会退化为等 TTL |
 | 周期任务重复执行 | 起了多个 beat；只保留一个 |
-| 长任务被重复投递 | Redis broker 的 `visibility_timeout` 为 6h，超过该时长的任务需自行分片；任务侧用 `apps.core.task_utils.task_lock` 做租约锁并 `renew_lock` 续期 |
+| 长任务被重复投递 | Redis broker 的 `visibility_timeout` 为 6h，超过该时长的任务需自行分片；任务侧用 `platform_core.core.task_utils.task_lock` 做租约锁并 `renew_lock` 续期 |
 | 登录在慢 CPU 服务器上超时 | `PBKDF2_ITERATIONS`（默认 10 万）与 `FastPBKDF2PasswordHasher` 已在底座里；仍慢则调低该值，旧哈希会在验证通过后自动重哈希 |

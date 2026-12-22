@@ -72,7 +72,7 @@ def _loads(raw: str | None) -> Any | None:
         return None
     try:
         return json.loads(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 

@@ -18,7 +18,7 @@ Redis（可选）· PostgreSQL / SQLite · MinIO/S3（可选）· drf-spectacula
 零配置即可启动：默认 SQLite + 内存缓存 + DB 会话 + 本地账号，不需要 Postgres/Redis/MinIO/LDAP。
 下面这些是"写第一个业务模块之前就已经存在"的能力。
 
-- **统一响应信封** — `apps/core/response.py` 的 `resp(data, code, msg)` → `{code, message, data}`
+- **统一响应信封** — `packages/platform-core/platform_core/core/response.py` 的 `resp(data, code, msg)` → `{code, message, data}`
   （可选 `error/prev/next/pages`）；`Errcode` 枚举三元组 `(值, 中文标签, HTTP 状态)` 统一错误码；
   `custom_exception_handler` 把业务异常/DRF 异常/未捕获异常全部收口成同一信封（不吐 500 裸栈）。
 - **权限码自动扫描** — 视图声明 `module_code` / `submodule_code` 即可，
@@ -42,13 +42,13 @@ Redis（可选）· PostgreSQL / SQLite · MinIO/S3（可选）· drf-spectacula
   （`user_team_ids`），归属只由后端按当前用户推导、不接受前端回传；现成例子是 `DataDict`
   （`/api/resource/dict`）。
 - **文件服务（MinIO/S3）** — `utils/file_service.py`（临时上传 / 移动 / 删除 / 预签名 URL /
-  过期清理），`apps/resource_module` 提供**按 URL 锁定类型**的受限上传（扩展名白名单 + 角色门，
+  过期清理），`packages/platform-core/platform_core/resource_module` 提供**按 URL 锁定类型**的受限上传（扩展名白名单 + 角色门，
   类型不由请求体决定），`clean_temp_files` 清理 `temp/` 下超过 24 小时的对象。
 - **Celery 已接线** — `config/celery.py`（`autodiscover_tasks` + `CELERY` 命名空间）、结果落
   `django-celery-results`、队列路由与 beat 周期表集中在 `config/settings/base.py`；
-  `apps/core/task_utils.py` 给出租约锁（`task_lock` / `renew_lock`）、后台执行身份
+  `packages/platform-core/platform_core/core/task_utils.py` 给出租约锁（`task_lock` / `renew_lock`）、后台执行身份
   （`get_system_user`）、预热视角用户（`get_cache_surrogate_user`）、内部 token 签发；
-  `apps/core/tasks.py` 提供缓存预热任务，示例 `demo_module` 留了一条心跳任务证明链路可跑。
+  `packages/platform-core/platform_core/core/tasks.py` 提供缓存预热任务，示例 `demo_module` 留了一条心跳任务证明链路可跑。
 - **通用缓存引擎** — `utils/cache_service.py`：SWR 读路径装饰器 / 即调即用版、按
   platform/team/personal 三级失效、按数据账户定向失效、注册表 + beat 后台预热、单飞锁。
 - **外部服务接入层（可选）** — `settings.MCP_SERVICES` 注册表（默认空）+
@@ -124,15 +124,18 @@ config/
 ├── wsgi.py / asgi.py   # 部署入口（默认 settings.production，并预加载 URLConf）
 └── .config.example.json5   # 外部分层配置模板（复制成 .config.json5，每段可选）
 apps/
-├── core/               # resp/Errcode/异常处理/BaseViewMixin/ActionPermission/中间件/hashers
-│   └── management/commands/   # init_system / init_roles / init_permissions /
-│                               # init_role_permissions / init_route_menu / init_mcp_permissions
-├── auth_module/        # 登录/登出/刷新/只读校验/权限码接口、Device、可选 LDAP 后端与角色对齐
-├── user_module/        # User/UserInfo/Department/UserPreference、建号信号、本地账号管理接口
-├── rbac_module/        # Role/Permission/RolePermission(+Scope)/UserRole/RouteMenu + RBACService 缓存
-├── resource_module/    # 类型受限上传、DataDict（三级作用域）、clean_temp_files
 ├── demo_module/        # 示例商品域（module_code 20）：复制它开始写自己的业务
 └── tests/              # 共享测试基类 ApiTestCase + factory_boy 工厂（非 app，不入 INSTALLED_APPS）
+packages/platform-core/ # 公共能力包（发行名 platform-core，uv workspace 路径依赖，可发布到私有 PyPI）
+└── platform_core/
+    ├── core/           # resp/Errcode/异常处理/BaseViewMixin/ActionPermission/中间件/hashers
+    │   └── management/commands/   # init_system / init_roles / init_permissions /
+    │                               # init_role_permissions / init_route_menu / init_mcp_permissions
+    ├── auth_module/    # 登录/登出/刷新/只读校验/权限码接口、Device、可选 LDAP 后端与角色对齐
+    ├── user_module/    # User/UserInfo/Department/UserPreference、建号信号、本地账号管理接口
+    ├── rbac_module/    # Role/Permission/RolePermission(+Scope)/UserRole/RouteMenu + RBACService 缓存
+    ├── resource_module/ # 类型受限上传、DataDict（三级作用域）、clean_temp_files
+    └── tenant_module/  # 租户、登录租户隔离、用户/角色/部门/审计的租户归属
 utils/                  # cache_service / file_service / scoped_query / view_scanner /
                         # get_perm_code / get_device / mcp_client / routers / models / string
 docker/                 # compose.yml（PG+Redis+MinIO）+ compose.dev.yml + compose.app.yml（应用）
@@ -236,8 +239,8 @@ docker `env_file` / systemd `EnvironmentFile` 提供。
 | `MCP_SERVICES` | 逗号分隔的外部服务名列表（每个名字再配下面两个变量） | 空（不登记任何服务） | `base.py` |
 | `MCP_<NAME>_URL` / `MCP_<NAME>_PREFIX` | 该服务的基址与权限码前缀，拼进 `settings.MCP_SERVICES` | — | `base.py` |
 | `MEDIA_URL` / `MEDIA_ROOT` | 生产媒体路径 | 空 | `production.py` |
-| `PBKDF2_ITERATIONS` | 降低登录哈希开销的迭代次数（慢 CPU 环境） | `100000` | `apps/core/hashers.py` |
-| `PERM_SYNC` | 置 `1` 时启动后台线程自动补种权限（默认关，权限由 `init_system` 写） | — | `apps/core/apps.py` |
+| `PBKDF2_ITERATIONS` | 降低登录哈希开销的迭代次数（慢 CPU 环境） | `100000` | `packages/platform-core/platform_core/core/hashers.py` |
+| `PERM_SYNC` | 置 `1` 时启动后台线程自动补种权限（默认关，权限由 `init_system` 写） | — | `packages/platform-core/platform_core/core/apps.py` |
 | `DJANGO_SETTINGS_MODULE` | 由 `manage.py` / `config/*` 设默认值，一般无需覆盖 | `config.settings`（wsgi/asgi 为 `config.settings.production`） | `manage.py`, `config/` |
 
 `config/.config.json5` 各段（全部可选，模板见 `config/.config.example.json5`）：
@@ -268,7 +271,7 @@ docker `env_file` / systemd `EnvironmentFile` 提供。
 
 ```bash
 uv run python manage.py test                 # 全量；内存/文件 SQLite，无需 Postgres/Redis/LDAP
-uv run python manage.py test apps.auth_module
+uv run python manage.py test platform_core.auth_module
 uv run ruff check .                          # 行宽 100、双引号、isort；RUF001-003 刻意 ignore（中文注释）
 uv run ruff format .
 uv run python manage.py check                # 仅剩 SQLite 的 W047（nulls_distinct）告警

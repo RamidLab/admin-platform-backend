@@ -1,7 +1,7 @@
 from django.conf import settings
 
-from apps.core.errors.codes import Errcode
-from apps.core.errors.exceptions import BusinessException
+from platform_core.core.errors.codes import Errcode
+from platform_core.core.errors.exceptions import BusinessException
 
 
 class PermCode:

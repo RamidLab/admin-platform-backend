@@ -31,7 +31,7 @@ services:
     healthcheck:
       # 打 validate 而不是 `/`：根路径没有路由，每 15s 只在访问日志里留一条 404。
       # 不带凭证回 401 就代表进程活着（路由 + 认证链都在跑）；curl 不带 -f，任意 HTTP 应答都算成功。
-      # 注意：validate 被中间件刻意不计入请求日志（见 apps/core/middleware.py），
+      # 注意：validate 被中间件刻意不计入请求日志（见 packages/platform-core/platform_core/core/middleware.py），
       # 要数它的到达量得看容器网络命名空间的 TCP PassiveOpens，不是看日志。
       test: ["CMD", "curl", "-s", "-o", "/dev/null", "http://127.0.0.1:8000/api/auth/validate"]
       interval: 15s

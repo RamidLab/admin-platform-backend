@@ -1,8 +1,8 @@
 import factory
 from django.contrib.auth import get_user_model
 
-from apps.auth_module.models import Device
-from apps.rbac_module.models import (
+from platform_core.auth_module.models import Device
+from platform_core.rbac_module.models import (
     DataScopeChoices,
     MenuTypeChoices,
     PermCategoryChoices,
@@ -15,7 +15,7 @@ from apps.rbac_module.models import (
     RouteMenu,
     UserRole,
 )
-from apps.user_module.models import Department, UserInfo
+from platform_core.user_module.models import Department, UserInfo
 
 User = get_user_model()
 

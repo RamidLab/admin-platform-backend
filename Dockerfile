@@ -31,6 +31,8 @@ WORKDIR /app
 # 需要域账号登录时把下面改成 `uv sync --frozen --no-dev --no-install-project --extra ldap`。
 # 容器内剔除 find-links：它指向 Windows 本地预编译轮子目录 .venv/wheels，镜像里不存在。
 COPY pyproject.toml uv.lock ./
+# platform-core 是 workspace 成员；uv sync 需要它的源码与清单一起参与构建
+COPY packages/platform-core ./packages/platform-core
 RUN sed -i '/find-links/d' pyproject.toml \
     && uv sync --frozen --no-dev --no-install-project
 

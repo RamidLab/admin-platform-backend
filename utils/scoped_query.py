@@ -19,7 +19,7 @@ def _owner_scope_q(user, scope):
         return models.Q(owner_id=str(pk))
     if scope == "team":
         try:
-            from apps.core.roles import user_team_ids
+            from platform_core.core.roles import user_team_ids
 
             team_ids = [str(t) for t in user_team_ids(user)]
         except Exception:  # noqa: BLE001 —— 无部门/无 roles 环境只按平台+个人收敛
@@ -60,7 +60,7 @@ def get_scoped_queryset(model, user, scope=None, entity_type=None):
     # getattr(user, "team_id") 会让这个分支恒不成立，团队档配置静默不可见）
     if getattr(user, "pk", None):
         try:
-            from apps.core.roles import user_team_ids
+            from platform_core.core.roles import user_team_ids
 
             team_ids = [str(t) for t in user_team_ids(user)]
         except Exception:  # noqa: BLE001 —— 无部门/无 roles 环境只按平台+个人收敛

@@ -12,16 +12,16 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.core.errors.codes import Errcode
-from apps.core.permissions import ActionPermission
-from apps.core.response import resp
-from apps.core.views import AdminBaseViewMixin
 from apps.demo_module.models import Product, ProductCategoryChoices
 from apps.demo_module.serializers import (
     ProductCreateSerializer,
     ProductSerializer,
     ProductUpdateSerializer,
 )
+from platform_core.core.errors.codes import Errcode
+from platform_core.core.permissions import ActionPermission
+from platform_core.core.response import resp
+from platform_core.core.views import AdminBaseViewMixin
 
 MODULE_CODE = "20"
 MODULE_NAME = "示例商品"

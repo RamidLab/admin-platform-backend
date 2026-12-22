@@ -235,7 +235,7 @@ def _mint_access_token(user) -> str:
     token 生命周期：不落进程级长缓存；validate 已只读化，MCP 端每请求
     转发校验（签名/过期/黑名单），token 到期即 401，刷新走 /api/auth/refresh。
     """
-    from apps.auth_module.tokens import AccessTokenWithRoles
+    from platform_core.auth_module.tokens import AccessTokenWithRoles
 
     token = AccessTokenWithRoles()
     token["user_id"] = user.pk
@@ -555,6 +555,6 @@ def get_mcp_permissions(service: str) -> list[dict]:
         resp = _urllib.urlopen(f"{svc['url']}/permissions", timeout=5)
         data = _json.loads(resp.read().decode())
         return data.get("data", [])
-    except (OSError, _json.JSONDecodeError):
+    except OSError, _json.JSONDecodeError:
         logger.warning("获取 %s 权限清单失败（服务未启动？）", service)
         return []
