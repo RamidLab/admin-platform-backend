@@ -61,6 +61,8 @@ class Command(BaseCommand):
             "AUDITOR": ([p for p in cat_user + cat_sys if _action(p.code) == "02"], own_scope),
             # 外来人员：默认零业务权限，可查阅范围由管理员按需分配（data_scope 默认 OWN）
             "EXTERNAL": ([], own_scope),
+            # 租户管理员：只带基础只读权限，平台治理能力由 platform_only 门与角色限制隔离
+            "TENANT_ADMIN": ([], own_scope),
         }
 
         created_count = 0

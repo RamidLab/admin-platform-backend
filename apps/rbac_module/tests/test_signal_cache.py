@@ -19,7 +19,7 @@ class RoleSignalCacheInvalidationTest(ApiTestCase):
         user = UserFactory()
         uid = user.info.user_id
         cache = caches["user_permissions"]
-        key = f"user:perms:{uid}"
+        key = f"user:perms:0:{uid}"
         cache.set(key, {"roles": ["USER"]})
 
         admin_role = Role.objects.get(code="ADMIN")
@@ -37,7 +37,7 @@ class RoleSignalCacheInvalidationTest(ApiTestCase):
         user = UserFactory()
         uid = user.info.user_id
         cache = caches["user_permissions"]
-        key = f"user:perms:{uid}"
+        key = f"user:perms:0:{uid}"
         user_role = UserRole.objects.create(
             user_info=user.info, role=Role.objects.get(code="ADMIN")
         )

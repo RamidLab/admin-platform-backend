@@ -3,7 +3,7 @@ __all__ = ["RBACService"]
 import logging
 
 from django.core.cache import caches
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 
 from apps.core.errors.codes import Errcode
 from apps.core.errors.exceptions import BusinessException
@@ -24,8 +24,8 @@ PERMS_CACHE_ALIAS = "user_permissions"
 PERMS_CACHE_TTL = 3600
 
 
-def _perms_cache_key(user_id: int) -> str:
-    return f"user:perms:{user_id}"
+def _perms_cache_key(user_id: int, tenant_id: int = 0) -> str:
+    return f"user:perms:{tenant_id}:{user_id}"
 
 
 class RBACService:
@@ -36,7 +36,7 @@ class RBACService:
     """
 
     @staticmethod
-    def _fetch_permissions_from_db(user_id: int) -> dict:
+    def _fetch_permissions_from_db(user_id: int, tenant_id: int = 0) -> dict:
         """从数据库加载用户权限（含角色继承）。
 
         1. 查用户直接角色（仅 is_active=True）。
@@ -50,10 +50,15 @@ class RBACService:
             {permission_code: {data_scope, custom: [...]}}
         """
         try:
-            direct_roles = UserRole.objects.filter(
+            role_qs = UserRole.objects.filter(
                 user_info__user_id=user_id,
                 role__is_active=True,
-            ).values_list("role_id", flat=True)
+            )
+            if int(tenant_id) == 0:
+                role_qs = role_qs.filter(Q(tenant_id=0) | Q(tenant__isnull=True))
+            else:
+                role_qs = role_qs.filter(tenant_id=int(tenant_id))
+            direct_roles = role_qs.values_list("role_id", flat=True)
             all_role_ids = set(direct_roles)
 
             queue = list(direct_roles)
@@ -100,7 +105,7 @@ class RBACService:
             raise BusinessException(Errcode.FAIL, "获取用户权限失败，请稍后重试或联系管理员") from e
 
     @staticmethod
-    def _get_permissions_from_cache(user_id: int) -> dict:
+    def _get_permissions_from_cache(user_id: int, tenant_id: int = 0) -> dict:
         """读取用户权限缓存。
 
         Args:
@@ -110,7 +115,7 @@ class RBACService:
             权限字典，未命中或后端异常返回空 dict（由调用方回源数据库）。
         """
         try:
-            perms = caches[PERMS_CACHE_ALIAS].get(_perms_cache_key(user_id))
+            perms = caches[PERMS_CACHE_ALIAS].get(_perms_cache_key(user_id, tenant_id))
         except Exception as e:
             logger.error("读取用户 %s 权限缓存时发生错误: %s", user_id, str(e))
             return {}
@@ -118,7 +123,7 @@ class RBACService:
 
     @staticmethod
     def _set_permissions_to_cache(
-        user_id: int, perms: dict, expire_time: int = PERMS_CACHE_TTL
+        user_id: int, perms: dict, expire_time: int = PERMS_CACHE_TTL, tenant_id: int = 0
     ) -> bool:
         """写入用户权限缓存。
 
@@ -131,14 +136,16 @@ class RBACService:
             写入成功返回 True。
         """
         try:
-            caches[PERMS_CACHE_ALIAS].set(_perms_cache_key(user_id), perms, timeout=expire_time)
+            caches[PERMS_CACHE_ALIAS].set(
+                _perms_cache_key(user_id, tenant_id), perms, timeout=expire_time
+            )
             return True
         except Exception as e:
             logger.error("缓存用户 %s 权限时发生错误: %s", user_id, str(e))
             return False
 
     @staticmethod
-    def get_user_permissions(user) -> dict:
+    def get_user_permissions(user, tenant_id: int | None = None) -> dict:
         """获取用户完整权限。
 
         优先从缓存获取，未命中则查数据库并回写缓存。
@@ -156,15 +163,20 @@ class RBACService:
             logger.error("无效的用户对象")
             raise BusinessException(Errcode.CLIENT_INVALID_PARAMS, "无效的用户对象")
 
+        if tenant_id is None:
+            from apps.core.tenant_context import current_tenant
+
+            tenant_id = current_tenant()
+        tenant_id = int(tenant_id or 0)
         user_id = user.id
-        perms = RBACService._get_permissions_from_cache(user_id)
+        perms = RBACService._get_permissions_from_cache(user_id, tenant_id)
         if not perms:
-            perms = RBACService._fetch_permissions_from_db(user_id)
-            RBACService._set_permissions_to_cache(user_id, perms)
+            perms = RBACService._fetch_permissions_from_db(user_id, tenant_id)
+            RBACService._set_permissions_to_cache(user_id, perms, tenant_id=tenant_id)
         return perms
 
     @staticmethod
-    def clear_user_permissions_cache(user_id: int) -> bool:
+    def clear_user_permissions_cache(user_id: int, tenant_id: int | None = None) -> bool:
         """清除用户的权限缓存（尽力而为）。
 
         缓存失效只是副作用：后端不可用时返回 False 并告警，不得让登录/登出/改权限
@@ -177,7 +189,18 @@ class RBACService:
             删除动作完成返回 True，否则 False。
         """
         try:
-            caches[PERMS_CACHE_ALIAS].delete(_perms_cache_key(user_id))
+            from apps.core.tenant_context import current_tenant
+            from apps.user_module.models import UserInfo
+
+            tenant_ids = {int(current_tenant() or 0), 0}
+            if tenant_id is not None:
+                tenant_ids.add(int(tenant_id))
+            user_tenant = (
+                UserInfo.objects.filter(user_id=user_id).values_list("tenant_id", flat=True).first()
+            )
+            tenant_ids.add(int(user_tenant or 0))
+            for tid in tenant_ids:
+                caches[PERMS_CACHE_ALIAS].delete(_perms_cache_key(user_id, tid))
             logger.info("已清除用户 %s 的权限缓存", user_id)
             return True
         except Exception as e:

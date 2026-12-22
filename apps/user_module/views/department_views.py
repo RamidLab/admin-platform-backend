@@ -5,13 +5,16 @@ from rest_framework.views import APIView
 from apps.core.errors.codes import Errcode
 from apps.core.errors.exceptions import BusinessException
 from apps.core.response import resp
-from apps.core.views import AdminBaseViewMixin
+from apps.core.tenant_context import current_tenant
+from apps.core.views import AdminBaseViewMixin, TenantStaffPermission
 from apps.user_module.models import Department
 from apps.user_module.serializers import DepartmentSerializer, DepartmentTreeSerializer
 
 
 class DepartmentListView(AdminBaseViewMixin, APIView):
     """管理端：部门树列表 + 创建部门。"""
+
+    permission_classes = [TenantStaffPermission]
 
     module_code = "10"
     module_name = "部门管理"
@@ -23,18 +26,27 @@ class DepartmentListView(AdminBaseViewMixin, APIView):
     def get(self, request: Request, **kwargs) -> Response:
         self.view_log(request, **kwargs)
         departments = Department.objects.prefetch_related("children").all()
+        tid = int(current_tenant() or 0)
+        if tid != 0:
+            departments = departments.filter(tenant_id=tid)
         return resp(data=DepartmentTreeSerializer.build_tree(departments), code=Errcode.SUCCESS)
 
     def post(self, request: Request, **kwargs) -> Response:
         self.view_log(request, **kwargs)
         serializer = DepartmentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        dept = serializer.save()
+        tid = int(current_tenant() or 0)
+        parent = serializer.validated_data.get("parent")
+        if parent is not None and int(parent.tenant_id or 0) != tid:
+            return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="上级部门不属于当前租户")
+        dept = serializer.save(tenant_id=tid)
         return resp(data=DepartmentSerializer(dept).data, code=Errcode.SUCCESS, msg="创建成功")
 
 
 class DepartmentDetailView(AdminBaseViewMixin, APIView):
     """管理端：部门详情 / 更新 / 删除（有子部门则拒绝删除）。"""
+
+    permission_classes = [TenantStaffPermission]
 
     module_code = "10"
     module_name = "部门管理"
@@ -42,22 +54,34 @@ class DepartmentDetailView(AdminBaseViewMixin, APIView):
     submodule_name = "部门详情"
     category = "DEPT_MGMT"
 
+    @staticmethod
+    def _get_visible(pk: int):
+        dept = Department.objects.prefetch_related("children").get(pk=pk)
+        tid = int(current_tenant() or 0)
+        if tid != 0 and int(dept.tenant_id or 0) != tid:
+            raise BusinessException(Errcode.RBAC_FORBIDDEN, "只能操作本租户的部门")
+        return dept
+
     def get(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
-        dept = Department.objects.prefetch_related("children").get(pk=pk)
+        dept = self._get_visible(pk)
         return resp(data=DepartmentSerializer(dept).data, code=Errcode.SUCCESS)
 
     def put(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
-        dept = Department.objects.get(pk=pk)
+        dept = self._get_visible(pk)
         serializer = DepartmentSerializer(dept, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        parent = serializer.validated_data.get("parent")
+        tid = int(current_tenant() or 0)
+        if parent is not None and int(parent.tenant_id or 0) != tid:
+            return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="上级部门不属于当前租户")
         serializer.save()
         return resp(data=DepartmentSerializer(dept).data, code=Errcode.SUCCESS, msg="更新成功")
 
     def delete(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
-        dept = Department.objects.get(pk=pk)
+        dept = self._get_visible(pk)
         if getattr(dept, "children").exists():
             raise BusinessException(Errcode.FAIL, msg="请先删除子部门")
         dept.delete()

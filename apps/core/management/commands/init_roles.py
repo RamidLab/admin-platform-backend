@@ -64,6 +64,13 @@ class Command(BaseCommand):
                 "description": "外来人员默认角色：默认仅本人数据，可查阅范围由管理员按需分配",
             },
             {
+                "code": "TENANT_ADMIN",
+                "name": "租户管理员",
+                "role_type": RoleTypeChoices.BUSINESS.value,
+                "is_default": False,
+                "description": "外部租户管理员：管理本租户内用户与角色，不含平台治理权限",
+            },
+            {
                 "code": "DATA_REVIEWER",
                 "name": "数据审核员",
                 "role_type": RoleTypeChoices.CUSTOM.value,

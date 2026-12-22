@@ -12,7 +12,8 @@ from rest_framework.views import APIView
 
 from apps.core.errors.codes import Errcode
 from apps.core.response import resp
-from apps.core.views import AdminBaseViewMixin
+from apps.core.tenant_context import current_tenant
+from apps.core.views import AdminBaseViewMixin, TenantStaffPermission
 from apps.rbac_module.audit import record_audit
 from apps.rbac_module.models import AuditActionChoices, DataScopeTemplate
 from apps.rbac_module.serializers import DataScopeTemplateSerializer
@@ -20,8 +21,14 @@ from apps.rbac_module.serializers import DataScopeTemplateSerializer
 _ACTION = AuditActionChoices.PERMISSION.value
 
 
+def _tenant_id() -> int:
+    return int(current_tenant() or 0)
+
+
 class DataScopeTemplateListView(AdminBaseViewMixin, APIView):
     """数据范围模板列表 / 新建。"""
+
+    permission_classes = [TenantStaffPermission]
 
     module_code = "03"
     module_name = "权限管理"
@@ -32,7 +39,9 @@ class DataScopeTemplateListView(AdminBaseViewMixin, APIView):
 
     def get(self, request: Request, **kwargs) -> Response:
         self.view_log(request, **kwargs)
-        qs = DataScopeTemplate.objects.prefetch_related("items__permission").all()
+        qs = DataScopeTemplate.objects.prefetch_related("items__permission").filter(
+            tenant_id=_tenant_id()
+        )
         keyword = request.GET.get("keyword", "").strip()
         if keyword:
             qs = qs.filter(
@@ -47,7 +56,7 @@ class DataScopeTemplateListView(AdminBaseViewMixin, APIView):
         serializer = DataScopeTemplateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         creator = request.user if getattr(request.user, "is_authenticated", False) else None
-        template = serializer.save(created_by=creator)
+        template = serializer.save(created_by=creator, tenant_id=_tenant_id())
         record_audit(
             request,
             action=_ACTION,
@@ -67,6 +76,8 @@ class DataScopeTemplateListView(AdminBaseViewMixin, APIView):
 class DataScopeTemplateDetailView(AdminBaseViewMixin, APIView):
     """数据范围模板详情 / 编辑 / 删除。"""
 
+    permission_classes = [TenantStaffPermission]
+
     module_code = "03"
     module_name = "权限管理"
     submodule_code = "32"
@@ -75,12 +86,14 @@ class DataScopeTemplateDetailView(AdminBaseViewMixin, APIView):
 
     def get(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
-        template = DataScopeTemplate.objects.prefetch_related("items__permission").get(pk=pk)
+        template = DataScopeTemplate.objects.prefetch_related("items__permission").get(
+            pk=pk, tenant_id=_tenant_id()
+        )
         return resp(data=DataScopeTemplateSerializer(template).data, code=Errcode.SUCCESS)
 
     def patch(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
-        template = DataScopeTemplate.objects.get(pk=pk)
+        template = DataScopeTemplate.objects.get(pk=pk, tenant_id=_tenant_id())
         serializer = DataScopeTemplateSerializer(template, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         updated = serializer.save()
@@ -93,7 +106,9 @@ class DataScopeTemplateDetailView(AdminBaseViewMixin, APIView):
             target_label=updated.name,
             detail={"items": updated.items.count()},
         )
-        updated = DataScopeTemplate.objects.prefetch_related("items__permission").get(pk=pk)
+        updated = DataScopeTemplate.objects.prefetch_related("items__permission").get(
+            pk=pk, tenant_id=_tenant_id()
+        )
         return resp(
             data=DataScopeTemplateSerializer(updated).data,
             code=Errcode.SUCCESS,
@@ -102,7 +117,7 @@ class DataScopeTemplateDetailView(AdminBaseViewMixin, APIView):
 
     def delete(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
-        template = DataScopeTemplate.objects.get(pk=pk)
+        template = DataScopeTemplate.objects.get(pk=pk, tenant_id=_tenant_id())
         name = template.name
         template.delete()
         record_audit(

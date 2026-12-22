@@ -89,10 +89,13 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class AdminUserInfoSerializer(serializers.ModelSerializer):
-    """管理端 UserInfo（含部门名，不含 avatar）"""
+    """管理端 UserInfo（含部门名、租户归属，不含 avatar）"""
 
     roles = serializers.SlugRelatedField(many=True, slug_field="code", read_only=True)
     department_name = serializers.CharField(source="department.name", read_only=True)
+    tenant = serializers.PrimaryKeyRelatedField(read_only=True)
+    tenant_code = serializers.CharField(source="tenant.code", read_only=True)
+    tenant_name = serializers.CharField(source="tenant.name", read_only=True)
     real_name = serializers.CharField(read_only=True)
     auth_source = serializers.IntegerField(read_only=True)
     auth_source_label = serializers.SerializerMethodField()
@@ -107,6 +110,9 @@ class AdminUserInfoSerializer(serializers.ModelSerializer):
             "gender",
             "department",
             "department_name",
+            "tenant",
+            "tenant_code",
+            "tenant_name",
             "roles",
             "nickname",
             "real_name",
@@ -181,19 +187,13 @@ class LocalUserCreateSerializer(serializers.Serializer):
         max_length=32, required=False, allow_blank=True, allow_null=True
     )
     department_id = serializers.IntegerField(required=False, allow_null=True)
+    #: 归属租户；不传=调用者所在租户（平台方即 0），非平台方只能填本租户
+    tenant_id = serializers.IntegerField(required=False, allow_null=True)
     is_staff = serializers.BooleanField(default=False, required=False)
     is_superuser = serializers.BooleanField(default=False, required=False)
     role_ids = serializers.ListField(
         child=serializers.IntegerField(), required=False, allow_empty=True, default=list
     )
-
-    @staticmethod
-    def validate_username(value):
-        from django.contrib.auth.models import User
-
-        if User.objects.filter(username=value).exists():
-            raise serializers.ValidationError("用户名已存在")
-        return value
 
 
 class PasswordResetSerializer(serializers.Serializer):

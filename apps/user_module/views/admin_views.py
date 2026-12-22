@@ -7,10 +7,17 @@ from rest_framework.views import APIView
 from apps.core.errors.codes import Errcode
 from apps.core.pagination import paginate
 from apps.core.response import resp
-from apps.core.views import AdminBaseViewMixin
+from apps.core.roles import tenant_grantable_permission_codes
+from apps.core.tenant_context import (
+    current_tenant,
+    mark_tenant_change,
+)
+from apps.core.views import AdminBaseViewMixin, TenantStaffPermission
 from apps.rbac_module.audit import record_audit
 from apps.rbac_module.models import AuditActionChoices, Role, UserRole
-from apps.user_module.models import AuthSourceChoices, User, UserInfo
+from apps.rbac_module.services import RBACService
+from apps.tenant_module.models import PLATFORM_TENANT_ID, Tenant
+from apps.user_module.models import AuthSourceChoices, Department, User, UserInfo
 from apps.user_module.serializers import (
     AdminUserSerializer,
     LocalUserCreateSerializer,
@@ -18,6 +25,9 @@ from apps.user_module.serializers import (
     UserRoleAssignSerializer,
 )
 from config import settings
+
+#: 外部租户只允许绑定这一个平台内置角色；平台治理角色不对外发放
+TENANT_ALLOWED_ROLE_CODES = frozenset({"TENANT_ADMIN"})
 
 
 def _check_founder_admin(requesting_user, target_username: str):
@@ -37,10 +47,71 @@ def _revoke_user_tokens(user) -> None:
 
     for token in OutstandingToken.objects.filter(user=user):
         BlacklistedToken.objects.get_or_create(token=token)
+    RBACService.clear_user_permissions_cache(user.pk)
 
 
-def _apply_user_filters(qs, request: Request):
-    """用户管理的统一筛选口径（列表与管理端复用）。"""
+def _resolve_write_tenant(request: Request, raw) -> tuple[Tenant | None, Response | None]:
+    """解析本次写入要落的租户，返回 (tenant, 拒绝响应)。"""
+    caller = current_tenant()
+    text = str(raw if raw is not None else "").strip()
+    if not text:
+        return Tenant.objects.filter(pk=caller).first(), None
+    try:
+        tid = int(text)
+    except TypeError, ValueError:
+        return None, resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="租户参数不合法")
+    if caller != PLATFORM_TENANT_ID:
+        if tid == PLATFORM_TENANT_ID:
+            tid = caller
+        elif tid != caller:
+            return None, resp(
+                code=Errcode.RBAC_FORBIDDEN,
+                msg="只能操作本租户的账号",
+                http_status=403,
+            )
+    tenant = Tenant.objects.filter(pk=tid).first()
+    if tenant is None:
+        return None, resp(code=Errcode.CLIENT_INVALID_PARAMS, msg=f"租户 {tid} 不存在")
+    if tenant.status != 1:
+        return None, resp(code=Errcode.CLIENT_INVALID_PARAMS, msg=f"租户「{tenant.name}」已停用")
+    return tenant, None
+
+
+def _tenant_role_allowed(role, tenant_id: int) -> bool:
+    """校验角色是否允许绑定到目标租户账号。"""
+    tid = int(tenant_id or PLATFORM_TENANT_ID)
+    if tid == PLATFORM_TENANT_ID:
+        return True
+    role_tid = int(getattr(role, "tenant_id", 0) or 0)
+    if role_tid == tid:
+        return True
+    return role_tid == PLATFORM_TENANT_ID and role.code in TENANT_ALLOWED_ROLE_CODES
+
+
+def _platform_role_codes(user_info: UserInfo) -> list[str]:
+    """用户持有的、不应随跨租户调动带入外部租户的角色码。"""
+    codes = set(UserRole.objects.filter(user_info=user_info).values_list("role__code", flat=True))
+    return sorted(codes - TENANT_ALLOWED_ROLE_CODES)
+
+
+def _foreign_target_error(request, user) -> Response | None:
+    """非平台方不得操作别租户（或平台）的账号。"""
+    tid = current_tenant()
+    if not tid or int(tid) == int(PLATFORM_TENANT_ID):
+        return None
+    target = getattr(getattr(user, "info", None), "tenant_id", None)
+    target = int(target or PLATFORM_TENANT_ID)
+    if target != int(tid):
+        return resp(
+            code=Errcode.RBAC_FORBIDDEN,
+            msg="只能管理本租户的账号",
+            http_status=403,
+        )
+    return None
+
+
+def _apply_user_filters(qs, request: Request, *, scope_tenant: bool = True):
+    """用户管理统一筛选口径（列表与分组统计共用）。"""
     keyword = request.GET.get("keyword", "").strip()
     active = request.GET.get("is_active", "").strip().lower()
     source = request.GET.get("auth_source", "").strip()
@@ -63,11 +134,28 @@ def _apply_user_filters(qs, request: Request):
         qs = qs.filter(info__roles__pk=int(role_id))
     if dept_id.isdigit():
         qs = qs.filter(info__department_id=int(dept_id))
+    tenant_raw = request.GET.get("tenant_id", "").strip() if scope_tenant else ""
+    if tenant_raw.isdigit():
+        if int(tenant_raw) == PLATFORM_TENANT_ID:
+            qs = qs.filter(Q(info__tenant_id=0) | Q(info__tenant__isnull=True))
+        else:
+            qs = qs.filter(info__tenant_id=int(tenant_raw))
+    elif tenant_raw == "none":
+        qs = qs.filter(info__tenant__isnull=True)
+    tid = int(current_tenant() or PLATFORM_TENANT_ID)
+    if tid != int(PLATFORM_TENANT_ID):
+        qs = qs.filter(info__tenant_id=tid)
     return qs
 
 
-class AdminUserListView(AdminBaseViewMixin, APIView):
-    """管理端：用户列表（支持筛选与分页）。
+class TenantUserAdminMixin(AdminBaseViewMixin):
+    """用户管理端点：平台管理端 + 租户管理员（仅本租户）。"""
+
+    permission_classes = [TenantStaffPermission]
+
+
+class AdminUserListView(TenantUserAdminMixin, APIView):
+    """管理端：用户列表（支持筛选、租户筛选与分页）。
 
     兼容两种返回：请求带 `page`/`page_size` 时返回 `{items, pagination}`；
     否则保持旧的数组返回（既有调用方与测试不受影响）。
@@ -83,7 +171,7 @@ class AdminUserListView(AdminBaseViewMixin, APIView):
     def get(self, request: Request, **kwargs) -> Response:
         self.view_log(request, **kwargs)
         qs = (
-            User.objects.select_related("info", "info__department")
+            User.objects.select_related("info", "info__department", "info__tenant")
             .prefetch_related("info__roles")
             .all()
         )
@@ -97,7 +185,7 @@ class AdminUserListView(AdminBaseViewMixin, APIView):
         return resp(data=AdminUserSerializer(qs, many=True).data, code=Errcode.SUCCESS)
 
 
-class AdminUserDetailView(AdminBaseViewMixin, APIView):
+class AdminUserDetailView(TenantUserAdminMixin, APIView):
     """管理端：用户详情查看、编辑与停用（is_active / is_staff / email 及扩展信息）。"""
 
     module_code = "10"
@@ -109,11 +197,17 @@ class AdminUserDetailView(AdminBaseViewMixin, APIView):
     def get(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
         user = User.objects.select_related("info").get(pk=pk)
+        foreign = _foreign_target_error(request, user)
+        if foreign:
+            return foreign
         return resp(data=AdminUserSerializer(user).data, code=Errcode.SUCCESS)
 
     def put(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
-        user = User.objects.get(pk=pk)
+        user = User.objects.select_related("info").get(pk=pk)
+        foreign = _foreign_target_error(request, user)
+        if foreign:
+            return foreign
 
         forbidden = _check_founder_admin(request.user, user.username)
         if forbidden:
@@ -133,12 +227,59 @@ class AdminUserDetailView(AdminBaseViewMixin, APIView):
             "department_id",
             "mobile",
             "telephone",
+            "tenant_id",
         }
         unknown = {k for k, v in data.items() if k not in allowed and v not in (None, "")}
         if unknown:
             return resp(
-                code=Errcode.CLIENT_INVALID_PARAMS, msg=f"以下字段不支持修改: {', '.join(unknown)}"
+                code=Errcode.CLIENT_INVALID_PARAMS,
+                msg=f"以下字段不支持修改: {', '.join(unknown)}",
             )
+
+        tenant_change: None | tuple[int, int, Tenant | None] = None
+        resulting_staff = bool(data.get("is_staff", user.is_staff))
+        raw_tenant = str(data.get("tenant_id") if data.get("tenant_id") is not None else "").strip()
+        info = user.info
+        if raw_tenant:
+            target, tenant_error = _resolve_write_tenant(request, raw_tenant)
+            if tenant_error:
+                return tenant_error
+            target_id = target.pk if target is not None else PLATFORM_TENANT_ID
+            current_id = info.tenant_id if info.tenant_id is not None else PLATFORM_TENANT_ID
+            if target_id != current_id:
+                if current_tenant() != PLATFORM_TENANT_ID:
+                    return resp(
+                        code=Errcode.RBAC_FORBIDDEN,
+                        msg="只有平台方可以调整账号归属",
+                        http_status=403,
+                    )
+                held_codes = set(
+                    UserRole.objects.filter(user_info=info).values_list("role__code", flat=True)
+                )
+                if user.is_superuser or "SUPER_ADMIN" in held_codes:
+                    return resp(
+                        code=Errcode.RBAC_FORBIDDEN,
+                        msg="超级管理员账号不能调整租户归属",
+                        http_status=409,
+                    )
+                illegal = _platform_role_codes(info)
+                if illegal:
+                    return resp(
+                        code=Errcode.RBAC_FORBIDDEN,
+                        msg=(
+                            f"平台内部角色（{', '.join(illegal)}）不能随账号迁移；"
+                            "请先移除后再调整归属"
+                        ),
+                        http_status=409,
+                    )
+                if target_id != PLATFORM_TENANT_ID and resulting_staff:
+                    return resp(
+                        code=Errcode.RBAC_FORBIDDEN,
+                        msg="外部租户账号不能保留平台内部身份（is_staff）",
+                        http_status=409,
+                    )
+                tenant_change = (current_id, target_id, target)
+
         user.is_active = data.get("is_active", user.is_active)
         user.is_staff = data.get("is_staff", user.is_staff)
         user.email = data.get("email", user.email)
@@ -149,11 +290,52 @@ class AdminUserDetailView(AdminBaseViewMixin, APIView):
                 if field in data:
                     setattr(user.info, field, data[field] or None)
             if "department_id" in data:
-                user.info.department_id = data["department_id"]
+                dept_id = data["department_id"]
+                target_tid = (
+                    tenant_change[1]
+                    if tenant_change
+                    else (user.info.tenant_id if user.info.tenant_id is not None else 0)
+                )
+                if dept_id:
+                    dept = Department.objects.filter(pk=dept_id).first()
+                    if dept is None or int(dept.tenant_id or 0) != int(target_tid):
+                        return resp(
+                            code=Errcode.CLIENT_INVALID_PARAMS,
+                            msg="部门不属于目标租户",
+                        )
+                user.info.department_id = dept_id
             user.info.save()
+
+        if tenant_change:
+            from_id, to_id, target = tenant_change
+            with transaction.atomic():
+                info = user.info
+                clashes = set(
+                    UserRole.objects.filter(user_info=info, tenant=target).values_list(
+                        "role_id", flat=True
+                    )
+                )
+                if clashes:
+                    UserRole.objects.filter(user_info=info).exclude(tenant=target).filter(
+                        role_id__in=clashes
+                    ).delete()
+                UserRole.objects.filter(user_info=info).exclude(tenant=target).update(tenant=target)
+                info.tenant = target
+                dept = info.department
+                if dept is not None and (dept.tenant_id or PLATFORM_TENANT_ID) != to_id:
+                    info.department = None
+                if to_id != PLATFORM_TENANT_ID:
+                    info.auth_source = AuthSourceChoices.LOCAL.value
+                info.save(update_fields=["tenant", "department", "auth_source"])
+            _revoke_user_tokens(user)
+            mark_tenant_change(user.pk)
 
         if data.get("is_active") is False:
             _revoke_user_tokens(user)
+        detail = {k: v for k, v in data.items() if k in allowed}
+        if tenant_change:
+            detail["tenant_from"] = tenant_change[0]
+            detail["tenant_to"] = tenant_change[1]
         record_audit(
             request,
             action=AuditActionChoices.USER.value,
@@ -161,7 +343,7 @@ class AdminUserDetailView(AdminBaseViewMixin, APIView):
             target_type="User",
             target_id=pk,
             target_label=user.username,
-            detail={k: v for k, v in data.items() if k in allowed},
+            detail=detail,
         )
         return resp(code=Errcode.SUCCESS, msg="更新成功")
 
@@ -169,6 +351,9 @@ class AdminUserDetailView(AdminBaseViewMixin, APIView):
         """停用账号并撤销令牌（软停用，用户行与历史关联保留）。"""
         self.view_log(request, pk=pk, **kwargs)
         user = User.objects.select_related("info").get(pk=pk)
+        foreign = _foreign_target_error(request, user)
+        if foreign:
+            return foreign
         forbidden = _check_founder_admin(request.user, user.username)
         if forbidden:
             return forbidden
@@ -188,7 +373,7 @@ class AdminUserDetailView(AdminBaseViewMixin, APIView):
         return resp(code=Errcode.SUCCESS, msg="账号已停用")
 
 
-class AdminUserBatchView(AdminBaseViewMixin, APIView):
+class AdminUserBatchView(TenantUserAdminMixin, APIView):
     """批量用户操作：启用 / 停用 / 分配角色。"""
 
     module_code = "10"
@@ -227,7 +412,29 @@ class AdminUserBatchView(AdminBaseViewMixin, APIView):
                     http_status=403,
                 )
 
-        users = list(User.objects.filter(pk__in=ids).select_related("info"))
+        users = list(User.objects.filter(pk__in=ids).select_related("info", "info__tenant"))
+        if current_tenant() != PLATFORM_TENANT_ID:
+            users = [
+                u
+                for u in users
+                if int(getattr(getattr(u, "info", None), "tenant_id", 0) or 0)
+                == int(current_tenant())
+            ]
+        if role is not None:
+            illegal = [
+                u.username
+                for u in users
+                if not _tenant_role_allowed(
+                    role,
+                    getattr(getattr(u, "info", None), "tenant_id", 0) or 0,
+                )
+            ]
+            if illegal:
+                return resp(
+                    code=Errcode.RBAC_FORBIDDEN,
+                    msg="角色不适用于部分目标账号所属租户",
+                    http_status=403,
+                )
         founders = {u for u in users if u.username in settings.ALL_FOUNDER_ADMIN_USERS}
         if founders and request.user.username not in settings.ALL_FOUNDER_ADMIN_USERS:
             return resp(code=Errcode.RBAC_FORBIDDEN, msg="无权限批量操作创始管理员账户")
@@ -243,10 +450,15 @@ class AdminUserBatchView(AdminBaseViewMixin, APIView):
                     if not user.is_active:
                         _revoke_user_tokens(user)
                 elif role is not None:
-                    UserInfo.objects.get_or_create(user=user)
-                    info = user.info
+                    info, _ = UserInfo.objects.get_or_create(user=user)
+                    target_tenant_id = int(getattr(info, "tenant_id", 0) or 0)
                     UserRole.objects.filter(user_info=info).delete()
-                    UserRole.objects.create(user_info=info, role=role, assigned_by=request.user)
+                    UserRole.objects.create(
+                        user_info=info,
+                        role=role,
+                        tenant_id=target_tenant_id,
+                        assigned_by=request.user,
+                    )
                 changed += 1
 
         record_audit(
@@ -260,7 +472,7 @@ class AdminUserBatchView(AdminBaseViewMixin, APIView):
         return resp(data={"changed": changed}, code=Errcode.SUCCESS, msg=f"已处理 {changed} 个账号")
 
 
-class AdminUserRoleView(AdminBaseViewMixin, APIView):
+class AdminUserRoleView(TenantUserAdminMixin, APIView):
     """管理端：查询或替换用户角色列表。"""
 
     module_code = "10"
@@ -271,7 +483,11 @@ class AdminUserRoleView(AdminBaseViewMixin, APIView):
 
     def get(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
-        roles = Role.objects.filter(users__user_id=pk)
+        user = User.objects.select_related("info").get(pk=pk)
+        foreign = _foreign_target_error(request, user)
+        if foreign:
+            return foreign
+        roles = Role.objects.filter(users__user_id=pk).distinct()
         return resp(
             data=[{"id": r.pk, "code": r.code, "name": r.name} for r in roles],
             code=Errcode.SUCCESS,
@@ -279,8 +495,10 @@ class AdminUserRoleView(AdminBaseViewMixin, APIView):
 
     def post(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
-
-        user = User.objects.get(pk=pk)
+        user = User.objects.select_related("info").get(pk=pk)
+        foreign = _foreign_target_error(request, user)
+        if foreign:
+            return foreign
         forbidden = _check_founder_admin(request.user, user.username)
         if forbidden:
             return forbidden
@@ -289,12 +507,11 @@ class AdminUserRoleView(AdminBaseViewMixin, APIView):
         serializer.is_valid(raise_exception=True)
 
         user_info = UserInfo.objects.get(user_id=pk)
+        target_tid = int(user_info.tenant_id or 0)
         role_ids = list(dict.fromkeys(serializer.validated_data["role_ids"]))
         roles = list(Role.objects.filter(pk__in=role_ids))
         if len(roles) != len(role_ids):
             return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="存在无效的角色 ID")
-
-        # 防提权：SUPER_ADMIN 角色仅创始管理员可分配（含给自己/他人）
         if any(role.code == "SUPER_ADMIN" for role in roles):
             if request.user.username not in settings.ALL_FOUNDER_ADMIN_USERS:
                 return resp(
@@ -302,11 +519,39 @@ class AdminUserRoleView(AdminBaseViewMixin, APIView):
                     msg="仅创始管理员可分配 SUPER_ADMIN 角色",
                     http_status=403,
                 )
+        illegal = [role.code for role in roles if not _tenant_role_allowed(role, target_tid)]
+        if illegal:
+            return resp(
+                code=Errcode.RBAC_FORBIDDEN,
+                msg=f"角色不适用于该账号所属租户：{', '.join(illegal)}",
+                http_status=403,
+            )
+        grantable = tenant_grantable_permission_codes()
+        if grantable is not None and target_tid != PLATFORM_TENANT_ID:
+            from apps.rbac_module.models import Permission
+
+            granted_codes = set(
+                Permission.objects.filter(rolepermission__role__in=roles).values_list(
+                    "code", flat=True
+                )
+            )
+            excess = sorted(granted_codes - grantable)
+            if excess:
+                return resp(
+                    code=Errcode.RBAC_FORBIDDEN,
+                    msg=f"角色包含不向租户开放的权限码：{', '.join(excess[:5])}",
+                    http_status=403,
+                )
 
         with transaction.atomic():
             UserRole.objects.filter(user_info=user_info).delete()
             for role in roles:
-                UserRole.objects.create(user_info=user_info, role=role, assigned_by=request.user)
+                UserRole.objects.create(
+                    user_info=user_info,
+                    role=role,
+                    tenant_id=target_tid,
+                    assigned_by=request.user,
+                )
 
         record_audit(
             request,
@@ -320,7 +565,7 @@ class AdminUserRoleView(AdminBaseViewMixin, APIView):
         return resp(code=Errcode.SUCCESS, msg="角色分配成功")
 
 
-class AdminLocalUserCreateView(AdminBaseViewMixin, APIView):
+class AdminLocalUserCreateView(TenantUserAdminMixin, APIView):
     """管理端：创建本地账户（不依赖 LDAP，用于外来人员/本地管理员）。"""
 
     module_code = "10"
@@ -339,14 +584,11 @@ class AdminLocalUserCreateView(AdminBaseViewMixin, APIView):
             if "password" in errors:
                 msg = "初始密码长度需为 6~128 位"
             elif "username" in errors:
-                username_errors = [str(item) for item in errors["username"]]
-                msg = (
-                    "账号已存在"
-                    if any("已存在" in item for item in username_errors)
-                    else "账号不能为空，且最多 150 个字符"
-                )
+                msg = "账号不能为空，且最多 150 个字符"
             elif "email" in errors:
                 msg = "邮箱格式不正确"
+            elif "tenant_id" in errors:
+                msg = "租户参数不合法"
             else:
                 msg = "创建信息校验失败，请检查填写内容"
             return resp(
@@ -360,6 +602,24 @@ class AdminLocalUserCreateView(AdminBaseViewMixin, APIView):
         is_staff = data.get("is_staff", False)
         is_superuser = data.get("is_superuser", False)
 
+        tenant, tenant_error = _resolve_write_tenant(request, data.get("tenant_id"))
+        if tenant_error:
+            return tenant_error
+        tenant_id = tenant.pk if tenant is not None else PLATFORM_TENANT_ID
+        into_tenant = tenant_id != PLATFORM_TENANT_ID
+
+        dup_scope = (
+            Q(tenant=tenant) | Q(tenant__isnull=True)
+            if tenant_id == PLATFORM_TENANT_ID
+            else Q(tenant_id=tenant_id)
+        )
+        if UserInfo.objects.filter(dup_scope, user__username=username).exists():
+            return resp(
+                code=Errcode.CLIENT_VALIDATION_FAILED,
+                msg="账号已存在",
+                http_status=Errcode.CLIENT_VALIDATION_FAILED.http,
+            )
+
         if (
             is_staff or is_superuser
         ) and request.user.username not in settings.ALL_FOUNDER_ADMIN_USERS:
@@ -367,6 +627,51 @@ class AdminLocalUserCreateView(AdminBaseViewMixin, APIView):
                 code=Errcode.RBAC_FORBIDDEN,
                 msg="仅创始管理员可创建本地管理员/超级管理员账户",
             )
+        if into_tenant and (is_staff or is_superuser):
+            return resp(
+                code=Errcode.CLIENT_INVALID_PARAMS,
+                msg="外部租户账号不能带平台内部身份（is_staff / is_superuser）",
+            )
+
+        role_ids = data.get("role_ids") or []
+        roles: list[Role] = []
+        if role_ids:
+            roles = list(Role.objects.filter(pk__in=role_ids))
+            if len(roles) != len(set(role_ids)):
+                return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="存在无效的角色ID")
+            if any(r.code == "SUPER_ADMIN" for r in roles):
+                if request.user.username not in settings.ALL_FOUNDER_ADMIN_USERS:
+                    return resp(
+                        code=Errcode.RBAC_FORBIDDEN,
+                        msg="仅创始管理员可分配 SUPER_ADMIN 角色",
+                        http_status=403,
+                    )
+            illegal = sorted(r.code for r in roles if not _tenant_role_allowed(r, tenant_id))
+            if illegal:
+                return resp(
+                    code=Errcode.RBAC_FORBIDDEN,
+                    msg=f"角色不适用于目标租户：{', '.join(illegal)}",
+                    http_status=403,
+                )
+        elif into_tenant:
+            tenant_admin = Role.objects.filter(tenant_id=0, code="TENANT_ADMIN").first()
+            if tenant_admin is None:
+                return resp(
+                    code=Errcode.RBAC_ROLE_NOT_FOUND,
+                    msg="TENANT_ADMIN 角色不存在，请先执行 init_roles",
+                )
+            roles = [tenant_admin]
+
+        department_id = data.get("department_id")
+        if department_id:
+            dept = Department.objects.filter(pk=department_id).first()
+            if dept is None:
+                return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="部门不存在")
+            if int(dept.tenant_id or 0) != int(tenant_id):
+                return resp(
+                    code=Errcode.CLIENT_INVALID_PARAMS,
+                    msg="部门不属于目标租户",
+                )
 
         user = User.objects.create_user(
             username=username,
@@ -377,34 +682,32 @@ class AdminLocalUserCreateView(AdminBaseViewMixin, APIView):
             email=data.get("email") or "",
         )
 
-        # 信号已自动创建 UserInfo，这里标记 auth_source=LOCAL 并写扩展信息
         info = user.info
         info.auth_source = AuthSourceChoices.LOCAL.value
+        info.tenant = tenant
         for field in ("nickname", "mobile", "telephone"):
             if data.get(field):
                 setattr(info, field, data[field])
-        if data.get("department_id"):
-            info.department_id = data["department_id"]
+        if department_id:
+            info.department_id = department_id
         info.save()
 
-        # 角色：显式 role_ids 优先，否则默认 EXTERNAL
-        role_ids = data.get("role_ids") or []
-        if role_ids:
-            roles = list(Role.objects.filter(pk__in=role_ids))
-            if len(roles) != len(set(role_ids)):
-                return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="存在无效的角色ID")
-            UserRole.objects.filter(user_info=info).delete()
-            for role in roles:
-                UserRole.objects.create(user_info=info, role=role)
-        else:
-            external = Role.objects.filter(code="EXTERNAL").first()
+        if not roles:
+            external = Role.objects.filter(tenant_id=0, code="EXTERNAL").first()
             if external is None:
                 return resp(
                     code=Errcode.RBAC_ROLE_NOT_FOUND,
                     msg="EXTERNAL 角色不存在，请先执行 init_roles",
                 )
-            UserRole.objects.filter(user_info=info).delete()
-            UserRole.objects.create(user_info=info, role=external)
+            roles = [external]
+        UserRole.objects.filter(user_info=info).delete()
+        for role in roles:
+            UserRole.objects.create(
+                user_info=info,
+                role=role,
+                tenant_id=tenant_id,
+                assigned_by=request.user,
+            )
 
         record_audit(
             request,
@@ -413,15 +716,18 @@ class AdminLocalUserCreateView(AdminBaseViewMixin, APIView):
             target_type="User",
             target_id=user.pk,
             target_label=user.username,
+            detail={"is_staff": is_staff, "role_ids": role_ids, "tenant_id": tenant_id},
         )
         return resp(
-            data=AdminUserSerializer(User.objects.select_related("info").get(pk=user.pk)).data,
+            data=AdminUserSerializer(
+                User.objects.select_related("info", "info__tenant").get(pk=user.pk)
+            ).data,
             code=Errcode.SUCCESS,
             msg="本地账户创建成功",
         )
 
 
-class AdminLocalUserPasswordView(AdminBaseViewMixin, APIView):
+class AdminLocalUserPasswordView(TenantUserAdminMixin, APIView):
     """管理端：重置本地账户密码（LDAP 账户密码由 AD 管理，不支持此处重置）。"""
 
     module_code = "10"
@@ -433,6 +739,9 @@ class AdminLocalUserPasswordView(AdminBaseViewMixin, APIView):
     def post(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
         user = User.objects.select_related("info").get(pk=pk)
+        foreign = _foreign_target_error(request, user)
+        if foreign:
+            return foreign
 
         info = getattr(user, "info", None)
         if info is None or info.auth_source != AuthSourceChoices.LOCAL.value:

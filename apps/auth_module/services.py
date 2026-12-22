@@ -55,27 +55,65 @@ class AuthService:
         return False
 
     @staticmethod
-    def login(request, username: str, password: str) -> dict:
+    def _resolve_login_user(username: str, tenant_code: str | None):
+        """按 (租户编码, 账号) 定位唯一用户。
+
+        账号名允许跨租户重复，登录时先按租户编码锁定租户，再在该租户内找账号：
+        - tenant_code 为空/PLATFORM 时落在平台方租户 0；
+        - 租户编码不存在或已停用统一按凭证错误处理；
+        - 平台历史数据 tenant 为 NULL 时视同租户 0。
+        """
+        from django.db.models import Q
+
+        from apps.tenant_module.models import PLATFORM_TENANT_ID, Tenant
+        from apps.user_module.models import UserInfo
+
+        raw = str(tenant_code or "").strip()
+        if not raw or raw.upper() == "PLATFORM":
+            tenant_id = PLATFORM_TENANT_ID
+        else:
+            tenant = Tenant.objects.filter(code=raw.upper(), status=1).first()
+            if tenant is None:
+                return None
+            tenant_id = tenant.pk
+
+        qs = UserInfo.objects.filter(user__username=username).select_related("user")
+        if tenant_id == PLATFORM_TENANT_ID:
+            qs = qs.filter(Q(tenant_id=PLATFORM_TENANT_ID) | Q(tenant__isnull=True))
+        else:
+            qs = qs.filter(tenant_id=tenant_id)
+        infos = list(qs.order_by("user_id"))
+        if len(infos) > 1:
+            logger.warning(
+                "登录定位到同租户多条同名账号 username=%s tenant_id=%s，取最小 id=%s",
+                username,
+                tenant_id,
+                infos[0].user_id,
+            )
+        return infos[0] if infos else None
+
+    @staticmethod
+    def login(request, username: str, password: str, tenant_code: str | None = None) -> dict:
         """执行用户登录并签发 JWT。
 
-        1. 通过 authenticate() 走已配置的认证后端（本地账号始终可用；域账号后端可选）。
+        1. 按租户编码 + 账号定位用户并校验口令（本地账号直接校验，域账号走可选认证后端）。
         2. 检查设备指纹，处理设备限制。
-        3. 清除权限缓存，签发 accessToken + refreshToken。
-
-        Args:
-            request: DRF Request 对象。
-            username: 登录账号名。
-            password: 登录密码。
-
-        Returns:
-            dict: {"accessToken": str, "refreshToken": str, "deviceIdentifier": str}
-
-        Raises:
-            BusinessException: 认证失败、设备超限等。
+        3. 清除权限缓存，签发携带 tenant_id claim 的 accessToken + refreshToken。
         """
-        user = authenticate(request=request, username=username, password=password)
-        if not user:
+        from apps.user_module.models import AuthSourceChoices
+
+        info = AuthService._resolve_login_user(username, tenant_code)
+        if info is None:
             raise BusinessException(Errcode.AUTH_INVALID_CREDENTIALS, msg="用户名或密码错误")
+        user = info.user
+        if info.auth_source == AuthSourceChoices.LOCAL.value:
+            if not user.check_password(password):
+                raise BusinessException(Errcode.AUTH_INVALID_CREDENTIALS, msg="用户名或密码错误")
+        else:
+            authed = authenticate(request=request, username=username, password=password)
+            if authed is None or authed.pk != user.pk:
+                raise BusinessException(Errcode.AUTH_INVALID_CREDENTIALS, msg="用户名或密码错误")
+            user = authed
 
         if not user.is_active:
             raise BusinessException(Errcode.AUTH_ACCOUNT_DISABLED, msg="账户未激活，请联系管理员")
@@ -122,6 +160,9 @@ class AuthService:
         RBACService.clear_user_permissions_cache(user_id=user.pk)
 
         refresh = RefreshToken.for_user(user)
+        tenant_id = getattr(getattr(user, "info", None), "tenant_id", None) or 0
+        refresh["tenant_id"] = tenant_id
+        refresh.access_token["tenant_id"] = tenant_id
 
         Device.objects.update_or_create(
             user=user,
@@ -180,13 +221,11 @@ class AuthService:
             device.delete()
             RBACService.clear_user_permissions_cache(user_id=request.user.pk)
             return True
-        except (Device.DoesNotExist, OutstandingToken.DoesNotExist):
+        except Device.DoesNotExist, OutstandingToken.DoesNotExist:
             return True
         except TokenError as e:
             if str(e) == "Token is blacklisted":
                 return True
             # 原文只进日志：这条 message 会直接上屏
             logger.warning("注销时令牌处理失败: %s", str(e))
-            raise BusinessException(
-                Errcode.AUTH_TOKEN_INVALID, "注销失败，请重新登录"
-            ) from e
+            raise BusinessException(Errcode.AUTH_TOKEN_INVALID, "注销失败，请重新登录") from e

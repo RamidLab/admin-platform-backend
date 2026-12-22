@@ -111,8 +111,11 @@ def record_audit(
     避免"一次操作两条审计"（手写那条带字段级 detail，更值得留）。
     """
     try:
+        from apps.core.tenant_context import current_tenant
+
         AuditLog.objects.create(
             actor=request.user if getattr(request.user, "is_authenticated", False) else None,
+            tenant_id=current_tenant(),
             action=action,
             operation=operation[:32],
             target_type=target_type[:64],

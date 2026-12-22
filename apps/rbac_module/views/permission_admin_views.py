@@ -11,7 +11,9 @@ from rest_framework.views import APIView
 from apps.core.errors.codes import Errcode
 from apps.core.pagination import paginate
 from apps.core.response import resp
-from apps.core.views import AdminBaseViewMixin
+from apps.core.roles import tenant_grantable_permission_codes
+from apps.core.tenant_context import current_tenant
+from apps.core.views import AdminBaseViewMixin, TenantStaffPermission
 from apps.rbac_module.audit import operation_label, record_audit
 from apps.rbac_module.models import (
     AuditActionChoices,
@@ -42,6 +44,7 @@ class PermissionDetailView(AdminBaseViewMixin, APIView):
     category = "PERM_MGMT"
 
     EDITABLE_FIELDS = {"name", "description", "is_active"}
+    platform_only = True
 
     def get(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
@@ -92,9 +95,22 @@ class PermissionDetailView(AdminBaseViewMixin, APIView):
         return resp(code=Errcode.SUCCESS, msg="删除成功")
 
 
+def _role_forbidden(role: Role, *, write: bool = False) -> bool:
+    """当前租户是否不可访问/修改该角色。"""
+    tid = int(current_tenant() or 0)
+    if tid == 0:
+        return role.tenant_id != 0
+    if role.tenant_id == 0:
+        return True
+    if role.tenant_id != tid:
+        return True
+    return write and role.code == "TENANT_ADMIN"
+
+
 class RolePermissionView(AdminBaseViewMixin, APIView):
     """角色-权限分配：读当前配置，整单替换写配置。"""
 
+    permission_classes = [TenantStaffPermission]
     module_code = "03"
     module_name = "角色管理"
     submodule_code = "22"
@@ -106,6 +122,8 @@ class RolePermissionView(AdminBaseViewMixin, APIView):
         role = Role.objects.filter(pk=pk).first()
         if role is None:
             return resp(code=Errcode.RBAC_ROLE_NOT_FOUND, msg="角色不存在", http_status=404)
+        if _role_forbidden(role):
+            return resp(code=Errcode.RBAC_FORBIDDEN, msg="角色不可访问", http_status=403)
         role = Role.objects.prefetch_related(
             "permissions__permission", "permissions__scope_entries"
         ).get(pk=pk)
@@ -117,6 +135,8 @@ class RolePermissionView(AdminBaseViewMixin, APIView):
         role = Role.objects.filter(pk=pk).first()
         if role is None:
             return resp(code=Errcode.RBAC_ROLE_NOT_FOUND, msg="角色不存在", http_status=404)
+        if _role_forbidden(role, write=True):
+            return resp(code=Errcode.RBAC_FORBIDDEN, msg="角色不可修改", http_status=403)
         payload = request.data
         if not isinstance(payload, dict) or not isinstance(payload.get("permissions"), list):
             return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="permissions 必须是数组")
@@ -133,6 +153,18 @@ class RolePermissionView(AdminBaseViewMixin, APIView):
         found = set(Permission.objects.filter(pk__in=permission_ids).values_list("pk", flat=True))
         if len(found) != len(set(permission_ids)):
             return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="存在无效的权限 ID")
+        grantable = tenant_grantable_permission_codes()
+        if grantable is not None and int(current_tenant() or 0) != 0:
+            codes = set(
+                Permission.objects.filter(pk__in=permission_ids).values_list("code", flat=True)
+            )
+            excess = sorted(codes - grantable)
+            if excess:
+                return resp(
+                    code=Errcode.RBAC_FORBIDDEN,
+                    msg=f"这些权限码不向租户开放：{', '.join(excess[:5])}",
+                    http_status=403,
+                )
 
         for entry in entries:
             try:
@@ -194,6 +226,7 @@ class RolePermissionView(AdminBaseViewMixin, APIView):
 class AuditLogView(AdminBaseViewMixin, APIView):
     """管理端变更审计列表。只记录写操作，查询日志走 RequestLogMiddleware。"""
 
+    permission_classes = [TenantStaffPermission]
     module_code = "03"
     module_name = "权限管理"
     submodule_code = "40"
@@ -202,7 +235,10 @@ class AuditLogView(AdminBaseViewMixin, APIView):
 
     def get(self, request: Request, **kwargs) -> Response:
         self.view_log(request, **kwargs)
-        qs = AuditLog.objects.select_related("actor").all()
+        tid = int(current_tenant() or 0)
+        qs = AuditLog.objects.select_related("actor").filter(
+            Q(tenant_id=0) | Q(tenant__isnull=True) if tid == 0 else Q(tenant_id=tid)
+        )
         action = request.GET.get("action", "").strip()
         operation = request.GET.get("operation", "").strip()
         actor = request.GET.get("actor", "").strip()

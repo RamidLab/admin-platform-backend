@@ -62,8 +62,10 @@ class MenuTypeChoices(BaseEnum):
 
 
 class Role(models.Model, metaclass=SnakeModel):
-    code = models.CharField(max_length=64, unique=True)
-    name = models.CharField(max_length=64, unique=True)
+    #: 租户维：0=平台内置角色；N=该租户自定义角色（code/name 在租户内唯一）
+    tenant_id = models.IntegerField(default=0, db_index=True)
+    code = models.CharField(max_length=64)
+    name = models.CharField(max_length=64)
     role_type = models.IntegerField(
         choices=RoleTypeChoices.choices(), default=RoleTypeChoices.BUSINESS.value
     )
@@ -83,6 +85,7 @@ class Role(models.Model, metaclass=SnakeModel):
     class Meta:
         verbose_name = "角色"
         ordering = ["role_type", "name"]
+        unique_together = (("tenant_id", "code"), ("tenant_id", "name"))
 
     def __str__(self):
         return f"{self.code}: {self.name}"
@@ -161,6 +164,14 @@ class UserRole(models.Model, metaclass=SnakeModel):
         "user_module.UserInfo", on_delete=models.CASCADE, related_name="user_roles"
     )
     role = models.ForeignKey(Role, on_delete=models.CASCADE, related_name="role_users")
+    #: 多租户：角色定义在租户维度，绑定也落在用户所属租户下
+    tenant = models.ForeignKey(
+        "tenant_module.Tenant",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="user_roles",
+    )
     valid_from = models.DateTimeField(default=timezone.now)
     valid_to = models.DateTimeField(null=True, blank=True)
     assigned_by = models.ForeignKey(
@@ -169,7 +180,7 @@ class UserRole(models.Model, metaclass=SnakeModel):
     assigned_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        unique_together = ("user_info", "role")
+        unique_together = ("user_info", "tenant", "role")
         ordering = ("-assigned_at",)
         verbose_name = "用户角色"
 
@@ -178,8 +189,12 @@ class UserRole(models.Model, metaclass=SnakeModel):
 
 
 class DataScopeTemplate(models.Model, metaclass=SnakeModel):
-    """数据范围模板：一组权限 + 各自的数据范围，角色分配权限时可整单套用。"""
+    """数据范围模板：一组权限 + 各自的数据范围，角色分配权限时可整单套用。
 
+    `tenant_id` 分档：0 = 平台模板（平台角色用）；N = 该租户自己的模板。
+    """
+
+    tenant_id = models.IntegerField(default=0, db_index=True)
     code = models.CharField(max_length=64)
     name = models.CharField(max_length=64)
     description = models.TextField(blank=True, null=True)
@@ -196,7 +211,7 @@ class DataScopeTemplate(models.Model, metaclass=SnakeModel):
     class Meta:
         verbose_name = "数据范围模板"
         ordering = ["name"]
-        unique_together = (("code",), ("name",))
+        unique_together = (("tenant_id", "code"), ("tenant_id", "name"))
 
     def __str__(self):
         return f"{self.code}: {self.name}"
@@ -229,6 +244,7 @@ class AuditActionChoices(BaseEnum):
     PERMISSION = 3, "权限码"
     DEPARTMENT = 4, "部门"
     MENU = 5, "菜单"
+    TENANT = 6, "租户"
     OTHER = 99, "其他"
 
 
@@ -236,6 +252,14 @@ class AuditLog(models.Model, metaclass=SnakeModel):
     """管理端变更审计：谁在什么时候把什么改成了什么。"""
 
     actor = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    #: 多租户：审计按操作发生时的租户归档；NULL 视同平台方 0
+    tenant = models.ForeignKey(
+        "tenant_module.Tenant",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="audit_logs",
+    )
     action = models.IntegerField(choices=AuditActionChoices.choices())
     operation = models.CharField(max_length=32)
     target_type = models.CharField(max_length=64)
@@ -251,6 +275,7 @@ class AuditLog(models.Model, metaclass=SnakeModel):
         indexes = [
             models.Index(fields=["action", "created_at"]),
             models.Index(fields=["actor", "created_at"]),
+            models.Index(fields=["tenant", "created_at"]),
         ]
 
     def __str__(self):

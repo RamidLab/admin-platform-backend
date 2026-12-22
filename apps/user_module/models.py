@@ -22,7 +22,15 @@ class AuthSourceChoices(BaseEnum):
 
 
 class Department(models.Model, metaclass=SnakeModel):
-    name = models.CharField(max_length=64, unique=True)
+    #: 多租户：部门归属于租户，租户内名称唯一
+    tenant = models.ForeignKey(
+        "tenant_module.Tenant",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="departments",
+    )
+    name = models.CharField(max_length=64)
     code = models.CharField(max_length=128, unique=True)
     parent = models.ForeignKey(
         "self", on_delete=models.CASCADE, null=True, blank=True, related_name="children"
@@ -33,6 +41,7 @@ class Department(models.Model, metaclass=SnakeModel):
     class Meta:
         verbose_name = "部门"
         verbose_name_plural = "部门"
+        unique_together = (("tenant", "name"),)
 
     def __str__(self):
         return self.name
@@ -40,6 +49,14 @@ class Department(models.Model, metaclass=SnakeModel):
 
 class UserInfo(models.Model, metaclass=SnakeModel):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="info")
+    #: 多租户：一个用户归属租户 0（平台）或某个外部租户
+    tenant = models.ForeignKey(
+        "tenant_module.Tenant",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="users",
+    )
     desc = models.TextField(max_length=200, blank=True, null=True)
     home_path = models.CharField(max_length=100, blank=True, null=True)
     mobile = models.CharField(max_length=15, blank=True, null=True)

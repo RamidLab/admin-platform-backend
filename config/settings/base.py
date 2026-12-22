@@ -90,6 +90,7 @@ INSTALLED_APPS = [
     "apps.auth_module.apps.AuthConfig",
     "apps.user_module.apps.UserConfig",
     "apps.rbac_module.apps.RBACConfig",
+    "apps.tenant_module.apps.TenantModuleConfig",
     "apps.resource_module.apps.ResourceConfig",
     "apps.demo_module.apps.DemoConfig",
     "django_celery_results",
@@ -492,3 +493,6 @@ if LDAP_ENABLED:
         "level": "INFO",
         "propagate": False,
     }
+
+# 租户可授予的权限码白名单：为空/未设置时允许角色分配全部权限码；接入业务后可按需收窄
+TENANT_GRANTABLE_PERMISSION_CODES: list[str] | None = None

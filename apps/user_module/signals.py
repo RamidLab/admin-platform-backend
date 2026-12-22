@@ -31,7 +31,7 @@ def create_user_info(sender, instance, created, **kwargs):
             if instance.is_active
             else "GUEST"
         )
-        UserRole.objects.create(user_info=user_info, role=role)
+        UserRole.objects.create(user_info=user_info, role=role, tenant=user_info.tenant)
 
 
 @receiver(post_save, sender=User)

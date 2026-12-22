@@ -10,8 +10,10 @@ from __future__ import annotations
 
 
 def user_role_codes(user) -> list[str]:
-    info = getattr(user, "info", None)
-    return list(info.roles.values_list("code", flat=True)) if info else []
+    """当前租户下的有效角色码列表。"""
+    from apps.core.tenant_context import scoped_role_codes
+
+    return scoped_role_codes(user)
 
 
 def user_dept_id(user) -> int | None:
@@ -45,3 +47,24 @@ def is_platform_admin(user) -> bool:
 
 def is_dept_manager(user) -> bool:
     return "DEPT_MANAGER" in user_role_codes(user)
+
+
+def tenant_grantable_permission_codes() -> set[str] | None:
+    """租户角色可授予的权限码白名单；未配置时返回 None 表示不额外收窄。"""
+    from django.conf import settings
+
+    configured = getattr(settings, "TENANT_GRANTABLE_PERMISSION_CODES", None)
+    if not configured:
+        return None
+    return {str(code) for code in configured}
+
+
+def is_tenant_admin(user) -> bool:
+    """是否为外部租户的管理员（租户内 TENANT_ADMIN）。"""
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    from apps.core.tenant_context import tenant_for_user
+
+    if int(tenant_for_user(user) or 0) == 0:
+        return False
+    return "TENANT_ADMIN" in user_role_codes(user)

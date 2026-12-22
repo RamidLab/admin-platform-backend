@@ -131,11 +131,13 @@ class LoginView(AuthBaseViewMixin, APIView):
             return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="请求体格式错误")
         username = data.get("username", "")
         password = data.get("password", "")
+        # 租户编码：空/PLATFORM 表示平台方；账号允许跨租户重名，靠它区分身份
+        tenant_code = data.get("tenantCode") or data.get("tenant_code") or ""
 
         if not username or not password:
             return resp(code=Errcode.CLIENT_MISSING_PARAMS)
 
-        tokens = AuthService.login(request, username, password)
+        tokens = AuthService.login(request, username, password, tenant_code=tenant_code)
         response = resp(
             data={
                 "accessToken": tokens["accessToken"],
@@ -221,7 +223,9 @@ class RefreshView(AuthBaseViewMixin, APIView):
         owner_id = _cookie_owner_id(data.get("access"))
         claimed_id = _claimed_user_id_from_request(request)
         if owner_id is not None and claimed_id is not None and claimed_id != owner_id:
-            logger.warning("续签身份不一致，拒绝签发：cookie 属主=%s 客户端声称=%s", owner_id, claimed_id)
+            logger.warning(
+                "续签身份不一致，拒绝签发：cookie 属主=%s 客户端声称=%s", owner_id, claimed_id
+            )
             mismatch_resp = resp(
                 code=Errcode.AUTH_IDENTITY_MISMATCH, msg="会话身份不一致，请重新登录"
             )
@@ -247,7 +251,9 @@ class RefreshView(AuthBaseViewMixin, APIView):
                 # "这次刷新属于谁"只能从 token 自身的 user_id 声明取。
                 owner_id = payload.get(api_settings.USER_ID_CLAIM)
                 if not new_jti or owner_id is None:
-                    logger.warning("刷新后未能从新 refresh token 取到 jti/user_id，跳过 Device 更新")
+                    logger.warning(
+                        "刷新后未能从新 refresh token 取到 jti/user_id，跳过 Device 更新"
+                    )
                 else:
                     updated = Device.objects.filter(
                         user_id=owner_id, device_identifier=device_identifier
@@ -338,17 +344,29 @@ class TokenValidateView(AuthBaseViewMixin, APIView):
         if not user.is_active:
             return resp(code=Errcode.AUTH_NOT_AUTHENTICATED, http_status=401)
 
-        # 权限/团队数据 60s 缓存。token 的有效性/黑名单已在缓存前完成校验，
-        # 因此缓存只复用"用户数据"，不会放行已失效 token。
-        cache_key = f"auth:validate:{user.pk}"
+        # 本视图禁用 DRF 自动认证，需按 token/用户归属手动注入租户上下文
+        from apps.core.tenant_context import (
+            scoped_role_codes,
+            set_current_tenant,
+            tenant_for_user,
+        )
+
+        try:
+            raw_claim = token.get("tenant_id")
+            claim_tenant = int(raw_claim) if raw_claim is not None else None
+        except AttributeError, TypeError, ValueError:
+            claim_tenant = None
+        tenant_id = claim_tenant if claim_tenant is not None else tenant_for_user(user)
+        set_current_tenant(tenant_id)
+
+        # 权限/团队数据 60s 缓存，缓存键按租户隔离。
+        cache_key = f"auth:validate:{tenant_id}:{user.pk}:{claim_tenant if claim_tenant is not None else 'n'}"
         cached = cache.get(cache_key)
         if cached is not None:
             return resp(data=cached, code=Errcode.SUCCESS)
 
         # 构建用户数据
-        roles = (
-            list(user.info.roles.values_list("code", flat=True)) if hasattr(user, "info") else []
-        )
+        roles = scoped_role_codes(user, tenant_id=tenant_id) if hasattr(user, "info") else []
         all_perms = RBACService.get_user_permissions(user=user)
         _prefixes = tuple(s["prefix"] for s in settings.MCP_SERVICES.values())
         mcp_perms = {k: v for k, v in all_perms.items() if k.startswith(_prefixes)}
@@ -362,6 +380,7 @@ class TokenValidateView(AuthBaseViewMixin, APIView):
             "permissions": mcp_perms,
             # 用户所属部门（团队）ID 列表（含下级部门），供 MCP 服务端做部门数据范围过滤
             "team_ids": get_user_team_ids(user),
+            "tenant_id": claim_tenant if claim_tenant is not None else tenant_for_user(user),
         }
 
         cache.set(cache_key, data, timeout=60)
