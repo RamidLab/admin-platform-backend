@@ -12,10 +12,11 @@ from rest_framework.views import APIView
 
 from platform_core.core.errors.codes import Errcode
 from platform_core.core.response import resp
+from platform_core.core.roles import tenant_grantable_permission_codes
 from platform_core.core.tenant_context import current_tenant
 from platform_core.core.views import AdminBaseViewMixin, TenantStaffPermission
 from platform_core.rbac_module.audit import record_audit
-from platform_core.rbac_module.models import AuditActionChoices, DataScopeTemplate
+from platform_core.rbac_module.models import AuditActionChoices, DataScopeTemplate, Permission
 from platform_core.rbac_module.serializers import DataScopeTemplateSerializer
 
 _ACTION = AuditActionChoices.PERMISSION.value
@@ -23,6 +24,33 @@ _ACTION = AuditActionChoices.PERMISSION.value
 
 def _tenant_id() -> int:
     return int(current_tenant() or 0)
+
+
+def _tenant_items_error(items) -> str | None:
+    """租户模板只能包含对租户可授予的权限码，防止自造带平台治理码的模板。"""
+    grantable = tenant_grantable_permission_codes()
+    if _tenant_id() == 0 or grantable is None or not isinstance(items, list):
+        return None
+    permission_ids: list[int] = []
+    explicit_codes: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        pid = item.get("permission_id") or item.get("permission")
+        if pid is not None and str(pid).isdigit():
+            permission_ids.append(int(pid))
+        code = str(item.get("permission_code") or "").strip()
+        if code:
+            explicit_codes.append(code)
+    codes = set(explicit_codes)
+    if permission_ids:
+        codes.update(
+            Permission.objects.filter(pk__in=permission_ids).values_list("code", flat=True)
+        )
+    excess = sorted(codes - grantable)
+    if excess:
+        return f"这些权限码不向租户开放：{'、'.join(excess[:5])}"
+    return None
 
 
 class DataScopeTemplateListView(AdminBaseViewMixin, APIView):
@@ -53,6 +81,10 @@ class DataScopeTemplateListView(AdminBaseViewMixin, APIView):
 
     def post(self, request: Request, **kwargs) -> Response:
         self.view_log(request, **kwargs)
+        body = request.data if isinstance(request.data, dict) else {}
+        tenant_error = _tenant_items_error(body.get("items"))
+        if tenant_error:
+            return resp(code=Errcode.RBAC_FORBIDDEN, msg=tenant_error, http_status=403)
         serializer = DataScopeTemplateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         creator = request.user if getattr(request.user, "is_authenticated", False) else None
@@ -93,6 +125,10 @@ class DataScopeTemplateDetailView(AdminBaseViewMixin, APIView):
 
     def patch(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
+        body = request.data if isinstance(request.data, dict) else {}
+        tenant_error = _tenant_items_error(body.get("items"))
+        if tenant_error:
+            return resp(code=Errcode.RBAC_FORBIDDEN, msg=tenant_error, http_status=403)
         template = DataScopeTemplate.objects.get(pk=pk, tenant_id=_tenant_id())
         serializer = DataScopeTemplateSerializer(template, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)

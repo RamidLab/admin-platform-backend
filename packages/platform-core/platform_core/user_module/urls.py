@@ -8,6 +8,7 @@ from platform_core.user_module.views.admin_views import (
     AdminUserDetailView,
     AdminUserListView,
     AdminUserRoleView,
+    AdminUserTenantStatsView,
 )
 from platform_core.user_module.views.department_views import (
     DepartmentDetailView,
@@ -23,6 +24,7 @@ router.register(r"user/preferences", views.UserPreferenceView, name="UserPrefere
 
 # ── 管理端 ──
 router.register(r"user/admin/list", AdminUserListView, name="AdminUserList")
+router.register(r"user/admin/tenant-stats", AdminUserTenantStatsView, name="AdminUserTenantStats")
 router.register(r"user/admin/<int:pk>", AdminUserDetailView, name="AdminUserDetail")
 router.register(r"user/admin/batch", AdminUserBatchView, name="AdminUserBatch")
 router.register(r"user/admin/<int:pk>/roles", AdminUserRoleView, name="AdminUserRoles")

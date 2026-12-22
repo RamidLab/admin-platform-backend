@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -183,6 +183,61 @@ class AdminUserListView(TenantUserAdminMixin, APIView):
                 code=Errcode.SUCCESS,
             )
         return resp(data=AdminUserSerializer(qs, many=True).data, code=Errcode.SUCCESS)
+
+
+class AdminUserTenantStatsView(TenantUserAdminMixin, APIView):
+    """管理端：按租户分组的用户计数（用户列表租户折叠面板标题使用）。
+
+    筛选口径与用户列表共用 `_apply_user_filters`，唯一区别是不按 tenant_id 收窄——
+    分的正是租户；平台侧外部租户忽略请求里的 tenant_id，恒定落在本租户。
+    """
+
+    module_code = "10"
+    module_name = "用户管理"
+    submodule_code = "20"
+    submodule_name = "用户列表"
+    category = "USER_MGMT"
+
+    def get(self, request: Request, **kwargs) -> Response:
+        self.view_log(request, **kwargs)
+        qs = _apply_user_filters(User.objects.all(), request, scope_tenant=False)
+        rows = (
+            qs.values("info__tenant_id")
+            .annotate(
+                total=Count("id", distinct=True),
+                active=Count("id", distinct=True, filter=Q(is_active=True)),
+            )
+            .order_by("info__tenant_id")
+        )
+        # info.tenant 为空（历史数据 / 没建 UserInfo）并入平台方 0，与列表同一口径
+        buckets: dict[int, dict] = {}
+        for row in rows:
+            tid = row["info__tenant_id"]
+            key = PLATFORM_TENANT_ID if tid is None else int(tid)
+            slot = buckets.setdefault(key, {"active": 0, "total": 0})
+            slot["total"] += int(row["total"] or 0)
+            slot["active"] += int(row["active"] or 0)
+
+        tenant_map = Tenant.objects.in_bulk(list(buckets.keys()))
+        groups = []
+        for tid in sorted(buckets.keys()):
+            tenant = tenant_map.get(tid)
+            stat = buckets[tid]
+            groups.append(
+                {
+                    "tenant_id": tid,
+                    "code": tenant.code if tenant else "",
+                    "name": tenant.name if tenant else ("平台方" if tid == 0 else f"租户 #{tid}"),
+                    "known": tenant is not None,
+                    "total": stat["total"],
+                    "active": stat["active"],
+                    "inactive": stat["total"] - stat["active"],
+                }
+            )
+        return resp(
+            data={"groups": groups, "total": sum(g["total"] for g in groups)},
+            code=Errcode.SUCCESS,
+        )
 
 
 class AdminUserDetailView(TenantUserAdminMixin, APIView):
@@ -483,11 +538,19 @@ class AdminUserRoleView(TenantUserAdminMixin, APIView):
 
     def get(self, request: Request, pk: int, **kwargs) -> Response:
         self.view_log(request, pk=pk, **kwargs)
-        user = User.objects.select_related("info").get(pk=pk)
-        foreign = _foreign_target_error(request, user)
+        # 角色绑定按租户存：只回该用户当前租户下的那一份，别把别处租户的绑定抖出来
+        info = UserInfo.objects.filter(user_id=pk).first()
+        foreign = _foreign_target_error(request, type("Target", (), {"info": info})())
         if foreign:
             return foreign
-        roles = Role.objects.filter(users__user_id=pk).distinct()
+        tenant_id = info.tenant_id if info is not None and info.tenant_id is not None else 0
+        bindings = UserRole.objects.filter(user_info_id=pk)
+        if tenant_id == PLATFORM_TENANT_ID:
+            bindings = bindings.filter(Q(tenant_id=0) | Q(tenant__isnull=True))
+        else:
+            bindings = bindings.filter(tenant_id=tenant_id)
+        role_ids = bindings.values_list("role_id", flat=True)
+        roles = Role.objects.filter(pk__in=role_ids)
         return resp(
             data=[{"id": r.pk, "code": r.code, "name": r.name} for r in roles],
             code=Errcode.SUCCESS,

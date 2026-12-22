@@ -73,25 +73,25 @@ class RBACService:
                         queue.append(pid)
 
             rp_qs = (
-                RolePermission.objects.filter(role_id__in=all_role_ids)
+                RolePermission.objects.filter(role_id__in=all_role_ids, permission__is_active=True)
                 .prefetch_related(
                     Prefetch("scope_entries", queryset=RolePermissionScope.objects.all())
                 )
                 .select_related("permission")
             )
 
-            priority = {"ALL": 4, "DEPT": 3, "OWN": 2, "CUSTOM": 1}
+            priority = {"ALL": 5, "DEPT_TREE": 4, "DEPT": 3, "OWN": 2, "CUSTOM": 1}
             perms = {}
             for rp in rp_qs:
                 code = rp.permission.code
                 scope_name = DataScopeChoices(rp.data_scope).name
                 custom: list = []
                 entry = {"data_scope": scope_name, "custom": custom}
-                if scope_name == "CUSTOM":
-                    for s in getattr(rp, "scope_entries").all():
-                        type_name = ScopeTypeChoices(s.scope_type).name
-                        for scope_id in s.scope_ids:
-                            custom.append({"type": type_name, "id": scope_id})
+                # 细粒度明细对每一档都生效（与基础档位取并集），不再只认 CUSTOM
+                for s in getattr(rp, "scope_entries").all():
+                    type_name = ScopeTypeChoices(s.scope_type).name
+                    for scope_id in s.scope_ids:
+                        custom.append({"type": type_name, "id": scope_id})
                 if code in perms:
                     if priority[scope_name] >= priority[perms[code]["data_scope"]]:
                         perms[code] = entry
@@ -190,6 +190,7 @@ class RBACService:
         """
         try:
             from platform_core.core.tenant_context import current_tenant
+            from platform_core.rbac_module.models import UserRole
             from platform_core.user_module.models import UserInfo
 
             tenant_ids = {int(current_tenant() or 0), 0}
@@ -199,6 +200,11 @@ class RBACService:
                 UserInfo.objects.filter(user_id=user_id).values_list("tenant_id", flat=True).first()
             )
             tenant_ids.add(int(user_tenant or 0))
+            # 用户可能在多个租户有角色绑定：按绑定表把全部租户键都清掉
+            bound = UserRole.objects.filter(user_info__user_id=user_id).values_list(
+                "tenant_id", flat=True
+            )
+            tenant_ids.update(int(tid or 0) for tid in bound)
             for tid in tenant_ids:
                 caches[PERMS_CACHE_ALIAS].delete(_perms_cache_key(user_id, tid))
             logger.info("已清除用户 %s 的权限缓存", user_id)

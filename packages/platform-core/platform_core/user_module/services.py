@@ -102,4 +102,7 @@ class UserService:
             "gender": user_info.get("gender"),
             "nickname": nickname,
             "department": department,
+            # 多租户：前端据此决定内部菜单与范围选项是否下发；租户 0 即平台方
+            "tenantId": getattr(user.info, "tenant_id", None) or 0,
+            "isPlatformTenant": (getattr(user.info, "tenant_id", None) or 0) == 0,
         }
