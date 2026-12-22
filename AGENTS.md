@@ -12,6 +12,14 @@ drf-spectacular。包管理：**uv**（`uv.lock` 入库）。可选增强：`uv 
 
 默认零外部服务可跑：SQLite + locmem 缓存 + DB 会话 + 本地账号。
 
+## 提交与发布
+
+跨仓通用规范见 [`../docs/git-workflow.md`](../docs/git-workflow.md)（复制单套模板时请一并保留根 `docs/git-workflow.md`）。
+要点：提交信息 `type(scope): 正式中文描述`，不写版本号/阶段标识；主分支保持线性；非 chore 提交同步更新
+`CHANGELOG.md` 的 `## [Unreleased]`（英文分类、扁平中文条目）；发布批次最后一笔收口版本，把 `Unreleased`
+升为 `## [x.y.z] - YYYY-MM-DD` 并同步 `pyproject.toml` / `uv.lock` 与 `vX.Y.Z` tag；版本递增规则、tag/Release
+同步与验收清单以规范为准。
+
 ## Setup
 
 1. `uv venv && uv sync`

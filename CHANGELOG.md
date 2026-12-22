@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **文档规范**：在 `AGENTS.md` 关联根目录 `docs/git-workflow.md`，明确模板族提交信息、逐提交 CHANGELOG、版本收口、tag 与 Release 规范。
+
 ### Fixed
 
 - **本地账号创建校验提示**：`POST /user/admin/local` 校验失败时按字段返回可读原因（初始密码长度、账号缺失/过长、邮箱格式、账号已存在），不再只返回笼统的“校验失败”；补充对应回归用例。
