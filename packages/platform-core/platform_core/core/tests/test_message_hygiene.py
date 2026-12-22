@@ -31,7 +31,7 @@ from apps.tests.base import ApiTestCase
 from apps.tests.factories import UserFactory
 from platform_core.auth_module.models import Device
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[5]
 
 # 会把文本带给用户的调用（消息载体）
 MESSAGE_CARRIERS = {"resp", "BusinessException"}
@@ -73,30 +73,37 @@ def _call_root_name(func: ast.expr) -> tuple[str | None, str | None]:
 
 
 def scan_exception_text_sites() -> set[tuple[str, int]]:
-    """扫 `apps/` 下所有非测试 py，返回"捕获的异常文本进了用户消息"的站点。"""
+    """扫项目与公共包下所有非测试 py，返回"捕获的异常文本进了用户消息"的站点。"""
     found: set[tuple[str, int]] = set()
-    for path in sorted((REPO_ROOT / "apps").rglob("*.py")):
-        rel = path.relative_to(REPO_ROOT).as_posix()
-        if "tests" in path.relative_to(REPO_ROOT / "apps").parts:
+    roots = (
+        REPO_ROOT / "apps",
+        REPO_ROOT / "packages" / "platform-core" / "platform_core",
+    )
+    for base in roots:
+        if not base.exists():
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.ExceptHandler) or node.name is None:
+        for path in sorted(base.rglob("*.py")):
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            if "tests" in path.relative_to(base).parts:
                 continue
-            if _catches_only_validation(node):
-                continue
-            binder = node.name
-            for sub in ast.walk(node):
-                if not isinstance(sub, ast.Call):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ExceptHandler) or node.name is None:
                     continue
-                root, last = _call_root_name(sub.func)
-                if root in LOGGING_ROOTS:
+                if _catches_only_validation(node):
                     continue
-                if last not in MESSAGE_CARRIERS:
-                    continue
-                args = list(sub.args) + [kw.value for kw in sub.keywords]
-                if any(_refs_binder(arg, binder) for arg in args):
-                    found.add((rel, sub.lineno))
+                binder = node.name
+                for sub in ast.walk(node):
+                    if not isinstance(sub, ast.Call):
+                        continue
+                    root, last = _call_root_name(sub.func)
+                    if root in LOGGING_ROOTS:
+                        continue
+                    if last not in MESSAGE_CARRIERS:
+                        continue
+                    args = list(sub.args) + [kw.value for kw in sub.keywords]
+                    if any(_refs_binder(arg, binder) for arg in args):
+                        found.add((rel, sub.lineno))
     return found
 
 
