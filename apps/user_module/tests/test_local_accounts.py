@@ -193,6 +193,25 @@ class TestAdminLocalUserApi(ApiTestCase):
             format="json",
         )
         assert resp.status_code == 422
+        assert resp.data["message"] == "账号已存在"
+
+    def test_create_short_password_message(self):
+        resp = self.client.post(
+            "/api/user/admin/local",
+            {"username": "shortpwd", "password": "123"},
+            format="json",
+        )
+        assert resp.status_code == 422
+        assert resp.data["message"] == "初始密码长度需为 6~128 位"
+
+    def test_create_long_username_message(self):
+        resp = self.client.post(
+            "/api/user/admin/local",
+            {"username": "u" * 151, "password": "Ext@12345"},
+            format="json",
+        )
+        assert resp.status_code == 422
+        assert resp.data["message"] == "账号不能为空，且最多 150 个字符"
 
     def test_create_staff_requires_founder(self):
         resp = self.client.post(

@@ -333,7 +333,27 @@ class AdminLocalUserCreateView(AdminBaseViewMixin, APIView):
     def post(self, request: Request, **kwargs) -> Response:
         self.view_log(request, **kwargs)
         serializer = LocalUserCreateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        if not serializer.is_valid():
+            # 校验失败要说出是哪一格：统一处理器只回「校验失败」，用户看不出是密码太短等
+            errors = serializer.errors
+            if "password" in errors:
+                msg = "初始密码长度需为 6~128 位"
+            elif "username" in errors:
+                username_errors = [str(item) for item in errors["username"]]
+                msg = (
+                    "账号已存在"
+                    if any("已存在" in item for item in username_errors)
+                    else "账号不能为空，且最多 150 个字符"
+                )
+            elif "email" in errors:
+                msg = "邮箱格式不正确"
+            else:
+                msg = "创建信息校验失败，请检查填写内容"
+            return resp(
+                code=Errcode.CLIENT_VALIDATION_FAILED,
+                msg=msg,
+                http_status=Errcode.CLIENT_VALIDATION_FAILED.http,
+            )
 
         data = serializer.validated_data
         username = data["username"]
