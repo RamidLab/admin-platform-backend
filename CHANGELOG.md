@@ -7,13 +7,7 @@
 
 ## [Unreleased]
 
-### Changed
-
-- **文档规范**：在 `AGENTS.md` 关联根目录 `docs/git-workflow.md`，明确模板族提交信息、逐提交 CHANGELOG、版本收口、tag 与 Release 规范。
-
-### Fixed
-
-- **本地账号创建校验提示**：`POST /user/admin/local` 校验失败时按字段返回可读原因（初始密码长度、账号缺失/过长、邮箱格式、账号已存在），不再只返回笼统的“校验失败”；补充对应回归用例。
+## [0.2.0] - 2026-12-22
 
 ### Added
 
@@ -28,6 +22,12 @@
   `{items, pagination}` 信封。
 
 ### Changed
+
+- **文档规范**：在 `AGENTS.md` 关联根目录 `docs/git-workflow.md`，明确模板族提交信息、逐提交 CHANGELOG、版本收口、tag 与 Release 规范。
+
+### Fixed
+
+- **本地账号创建校验提示**：`POST /user/admin/local` 校验失败时按字段返回可读原因（初始密码长度、账号缺失/过长、邮箱格式、账号已存在），不再只返回笼统的“校验失败”；补充对应回归用例。
 
 ## [0.1.2] - 2026-11-05
 
@@ -169,7 +169,8 @@
   移除代码从未读取的占位项；`README.md` 的环境变量表按 `os.environ` 实读清单重写
   （包括"环境变量不会被自动加载，需 `uv run --env-file` 或部署侧 env 注入"这一事实）。
 
-[unreleased]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.2...HEAD
+[unreleased]: https://github.com/RamidLab/admin-platform-backend/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/RamidLab/admin-platform-backend/releases/tag/v0.1.0
