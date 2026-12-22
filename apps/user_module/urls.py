@@ -4,6 +4,7 @@ from apps.user_module import views
 from apps.user_module.views.admin_views import (
     AdminLocalUserCreateView,
     AdminLocalUserPasswordView,
+    AdminUserBatchView,
     AdminUserDetailView,
     AdminUserListView,
     AdminUserRoleView,
@@ -20,6 +21,7 @@ router.register(r"user/preferences", views.UserPreferenceView, name="UserPrefere
 # ── 管理端 ──
 router.register(r"user/admin/list", AdminUserListView, name="AdminUserList")
 router.register(r"user/admin/<int:pk>", AdminUserDetailView, name="AdminUserDetail")
+router.register(r"user/admin/batch", AdminUserBatchView, name="AdminUserBatch")
 router.register(r"user/admin/<int:pk>/roles", AdminUserRoleView, name="AdminUserRoles")
 router.register(r"user/admin/local", AdminLocalUserCreateView, name="AdminLocalUserCreate")
 router.register(

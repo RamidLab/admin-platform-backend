@@ -1,11 +1,15 @@
+from django.db import transaction
+from django.db.models import Q
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.errors.codes import Errcode
+from apps.core.pagination import paginate
 from apps.core.response import resp
 from apps.core.views import AdminBaseViewMixin
-from apps.rbac_module.models import Role, UserRole
+from apps.rbac_module.audit import record_audit
+from apps.rbac_module.models import AuditActionChoices, Role, UserRole
 from apps.user_module.models import AuthSourceChoices, User, UserInfo
 from apps.user_module.serializers import (
     AdminUserSerializer,
@@ -17,23 +21,57 @@ from config import settings
 
 
 def _check_founder_admin(requesting_user, target_username: str):
-    """非创始管理员试图操作创始管理员账户时返回 403。
-
-    Args:
-        requesting_user: 当前登录用户。
-        target_username: 被操作的目标用户名。
-
-    Returns:
-        403 Response 或 None（允许继续）。
-    """
+    """非创始管理员试图操作创始管理员账户时返回 403。"""
     if target_username in settings.ALL_FOUNDER_ADMIN_USERS:
         if requesting_user.username not in settings.ALL_FOUNDER_ADMIN_USERS:
             return resp(code=Errcode.RBAC_FORBIDDEN, msg="无权限修改创始管理员账户")
     return None
 
 
+def _revoke_user_tokens(user) -> None:
+    """撤销该用户全部已签发令牌，强制重新登录。"""
+    from rest_framework_simplejwt.token_blacklist.models import (
+        BlacklistedToken,
+        OutstandingToken,
+    )
+
+    for token in OutstandingToken.objects.filter(user=user):
+        BlacklistedToken.objects.get_or_create(token=token)
+
+
+def _apply_user_filters(qs, request: Request):
+    """用户管理的统一筛选口径（列表与管理端复用）。"""
+    keyword = request.GET.get("keyword", "").strip()
+    active = request.GET.get("is_active", "").strip().lower()
+    source = request.GET.get("auth_source", "").strip()
+    role_id = request.GET.get("role_id", "").strip()
+    dept_id = request.GET.get("department_id", "").strip()
+    if keyword:
+        qs = qs.filter(
+            Q(username__icontains=keyword)
+            | Q(email__icontains=keyword)
+            | Q(info__nickname__icontains=keyword)
+            | Q(info__mobile__icontains=keyword)
+        )
+    if active in ("true", "1"):
+        qs = qs.filter(is_active=True)
+    elif active in ("false", "0"):
+        qs = qs.filter(is_active=False)
+    if source.isdigit():
+        qs = qs.filter(info__auth_source=int(source))
+    if role_id.isdigit():
+        qs = qs.filter(info__roles__pk=int(role_id))
+    if dept_id.isdigit():
+        qs = qs.filter(info__department_id=int(dept_id))
+    return qs
+
+
 class AdminUserListView(AdminBaseViewMixin, APIView):
-    """管理端：用户列表，返回所有用户及角色信息。"""
+    """管理端：用户列表（支持筛选与分页）。
+
+    兼容两种返回：请求带 `page`/`page_size` 时返回 `{items, pagination}`；
+    否则保持旧的数组返回（既有调用方与测试不受影响）。
+    """
 
     module_code = "10"
     module_name = "用户管理"
@@ -44,17 +82,23 @@ class AdminUserListView(AdminBaseViewMixin, APIView):
 
     def get(self, request: Request, **kwargs) -> Response:
         self.view_log(request, **kwargs)
-        # N+1 修复：info（select_related）+ 角色 + 部门（prefetch），列表一条查询集齐
-        users = (
+        qs = (
             User.objects.select_related("info", "info__department")
             .prefetch_related("info__roles")
             .all()
         )
-        return resp(data=AdminUserSerializer(users, many=True).data, code=Errcode.SUCCESS)
+        qs = _apply_user_filters(qs, request).distinct().order_by("id")
+        if "page" in request.GET or "page_size" in request.GET:
+            items, page_info = paginate(qs, request)
+            return resp(
+                data={"items": AdminUserSerializer(items, many=True).data, "pagination": page_info},
+                code=Errcode.SUCCESS,
+            )
+        return resp(data=AdminUserSerializer(qs, many=True).data, code=Errcode.SUCCESS)
 
 
 class AdminUserDetailView(AdminBaseViewMixin, APIView):
-    """管理端：用户详情查看与编辑（is_active / is_staff / email 及扩展信息）。"""
+    """管理端：用户详情查看、编辑与停用（is_active / is_staff / email 及扩展信息）。"""
 
     module_code = "10"
     module_name = "用户管理"
@@ -87,6 +131,8 @@ class AdminUserDetailView(AdminBaseViewMixin, APIView):
             "gender",
             "nickname",
             "department_id",
+            "mobile",
+            "telephone",
         }
         unknown = {k for k, v in data.items() if k not in allowed and v not in (None, "")}
         if unknown:
@@ -99,14 +145,119 @@ class AdminUserDetailView(AdminBaseViewMixin, APIView):
         user.save()
 
         if hasattr(user, "info"):
-            for field in ("desc", "gender", "nickname"):
+            for field in ("desc", "gender", "nickname", "mobile", "telephone"):
                 if field in data:
                     setattr(user.info, field, data[field] or None)
             if "department_id" in data:
                 user.info.department_id = data["department_id"]
             user.info.save()
 
+        if data.get("is_active") is False:
+            _revoke_user_tokens(user)
+        record_audit(
+            request,
+            action=AuditActionChoices.USER.value,
+            operation="update",
+            target_type="User",
+            target_id=pk,
+            target_label=user.username,
+            detail={k: v for k, v in data.items() if k in allowed},
+        )
         return resp(code=Errcode.SUCCESS, msg="更新成功")
+
+    def delete(self, request: Request, pk: int, **kwargs) -> Response:
+        """停用账号并撤销令牌（软停用，用户行与历史关联保留）。"""
+        self.view_log(request, pk=pk, **kwargs)
+        user = User.objects.select_related("info").get(pk=pk)
+        forbidden = _check_founder_admin(request.user, user.username)
+        if forbidden:
+            return forbidden
+        if request.user.pk == user.pk:
+            return resp(code=Errcode.RBAC_FORBIDDEN, msg="不能停用当前登录账号")
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+        _revoke_user_tokens(user)
+        record_audit(
+            request,
+            action=AuditActionChoices.USER.value,
+            operation="deactivate",
+            target_type="User",
+            target_id=pk,
+            target_label=user.username,
+        )
+        return resp(code=Errcode.SUCCESS, msg="账号已停用")
+
+
+class AdminUserBatchView(AdminBaseViewMixin, APIView):
+    """批量用户操作：启用 / 停用 / 分配角色。"""
+
+    module_code = "10"
+    module_name = "用户管理"
+    submodule_code = "25"
+    submodule_name = "批量操作"
+    category = "USER_MGMT"
+
+    def post(self, request: Request, **kwargs) -> Response:
+        self.view_log(request, **kwargs)
+        data = request.data
+        if not isinstance(data, dict):
+            return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="请求体格式错误")
+        ids = data.get("ids") or []
+        operation = data.get("operation") or ""
+        if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
+            return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="ids 必须是整数数组")
+        if operation not in ("activate", "deactivate", "assign_role"):
+            return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="不支持的批量操作")
+
+        role = None
+        if operation == "assign_role":
+            role_id = data.get("role_id")
+            if not isinstance(role_id, int):
+                return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="分配角色需要 role_id")
+            role = Role.objects.filter(pk=role_id).first()
+            if role is None:
+                return resp(code=Errcode.RBAC_ROLE_NOT_FOUND, msg="角色不存在")
+            if (
+                role.code == "SUPER_ADMIN"
+                and request.user.username not in settings.ALL_FOUNDER_ADMIN_USERS
+            ):
+                return resp(
+                    code=Errcode.RBAC_FORBIDDEN,
+                    msg="仅创始管理员可分配 SUPER_ADMIN 角色",
+                    http_status=403,
+                )
+
+        users = list(User.objects.filter(pk__in=ids).select_related("info"))
+        founders = {u for u in users if u.username in settings.ALL_FOUNDER_ADMIN_USERS}
+        if founders and request.user.username not in settings.ALL_FOUNDER_ADMIN_USERS:
+            return resp(code=Errcode.RBAC_FORBIDDEN, msg="无权限批量操作创始管理员账户")
+        if operation == "deactivate" and any(u.pk == request.user.pk for u in users):
+            return resp(code=Errcode.RBAC_FORBIDDEN, msg="不能停用当前登录账号")
+
+        changed = 0
+        with transaction.atomic():
+            for user in users:
+                if operation in ("activate", "deactivate"):
+                    user.is_active = operation == "activate"
+                    user.save(update_fields=["is_active"])
+                    if not user.is_active:
+                        _revoke_user_tokens(user)
+                elif role is not None:
+                    UserInfo.objects.get_or_create(user=user)
+                    info = user.info
+                    UserRole.objects.filter(user_info=info).delete()
+                    UserRole.objects.create(user_info=info, role=role, assigned_by=request.user)
+                changed += 1
+
+        record_audit(
+            request,
+            action=AuditActionChoices.USER.value,
+            operation=f"batch_{operation}",
+            target_type="User",
+            target_label=f"{len(users)} 个账号",
+            detail={"ids": ids, "role_id": role.pk if role is not None else None},
+        )
+        return resp(data={"changed": changed}, code=Errcode.SUCCESS, msg=f"已处理 {changed} 个账号")
 
 
 class AdminUserRoleView(AdminBaseViewMixin, APIView):
@@ -138,11 +289,13 @@ class AdminUserRoleView(AdminBaseViewMixin, APIView):
         serializer.is_valid(raise_exception=True)
 
         user_info = UserInfo.objects.get(user_id=pk)
-        role_ids = serializer.validated_data["role_ids"]
+        role_ids = list(dict.fromkeys(serializer.validated_data["role_ids"]))
+        roles = list(Role.objects.filter(pk__in=role_ids))
+        if len(roles) != len(role_ids):
+            return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="存在无效的角色 ID")
 
         # 防提权：SUPER_ADMIN 角色仅创始管理员可分配（含给自己/他人）
-        super_admin_ids = set(Role.objects.filter(code="SUPER_ADMIN").values_list("pk", flat=True))
-        if super_admin_ids and super_admin_ids.intersection(role_ids):
+        if any(role.code == "SUPER_ADMIN" for role in roles):
             if request.user.username not in settings.ALL_FOUNDER_ADMIN_USERS:
                 return resp(
                     code=Errcode.RBAC_FORBIDDEN,
@@ -150,21 +303,25 @@ class AdminUserRoleView(AdminBaseViewMixin, APIView):
                     http_status=403,
                 )
 
-        UserRole.objects.filter(user_info=user_info).delete()
-        for role_id in role_ids:
-            role = Role.objects.get(pk=role_id)
-            UserRole.objects.create(user_info=user_info, role=role)
+        with transaction.atomic():
+            UserRole.objects.filter(user_info=user_info).delete()
+            for role in roles:
+                UserRole.objects.create(user_info=user_info, role=role, assigned_by=request.user)
 
+        record_audit(
+            request,
+            action=AuditActionChoices.USER.value,
+            operation="assign_roles",
+            target_type="User",
+            target_id=pk,
+            target_label=user.username,
+            detail={"role_ids": role_ids},
+        )
         return resp(code=Errcode.SUCCESS, msg="角色分配成功")
 
 
 class AdminLocalUserCreateView(AdminBaseViewMixin, APIView):
-    """管理端：创建本地账户（不依赖 LDAP，用于外来人员/本地管理员）。
-
-    请求体: {"username", "password", "nickname"?, "is_staff"?, "is_superuser"?, "role_ids"?}
-    未传 role_ids 时默认赋予 EXTERNAL 角色（外部人员零权限起步，由管理员分配可查阅范围）。
-    创建 is_staff / is_superuser 本地账户属提权操作，仅创始管理员可执行。
-    """
+    """管理端：创建本地账户（不依赖 LDAP，用于外来人员/本地管理员）。"""
 
     module_code = "10"
     module_name = "用户管理"
@@ -197,13 +354,17 @@ class AdminLocalUserCreateView(AdminBaseViewMixin, APIView):
             is_active=True,
             is_staff=is_staff,
             is_superuser=is_superuser,
+            email=data.get("email") or "",
         )
 
         # 信号已自动创建 UserInfo，这里标记 auth_source=LOCAL 并写扩展信息
         info = user.info
         info.auth_source = AuthSourceChoices.LOCAL.value
-        if data.get("nickname"):
-            info.nickname = data["nickname"]
+        for field in ("nickname", "mobile", "telephone"):
+            if data.get(field):
+                setattr(info, field, data[field])
+        if data.get("department_id"):
+            info.department_id = data["department_id"]
         info.save()
 
         # 角色：显式 role_ids 优先，否则默认 EXTERNAL
@@ -225,6 +386,14 @@ class AdminLocalUserCreateView(AdminBaseViewMixin, APIView):
             UserRole.objects.filter(user_info=info).delete()
             UserRole.objects.create(user_info=info, role=external)
 
+        record_audit(
+            request,
+            action=AuditActionChoices.USER.value,
+            operation="create_local",
+            target_type="User",
+            target_id=user.pk,
+            target_label=user.username,
+        )
         return resp(
             data=AdminUserSerializer(User.objects.select_related("info").get(pk=user.pk)).data,
             code=Errcode.SUCCESS,
@@ -233,10 +402,7 @@ class AdminLocalUserCreateView(AdminBaseViewMixin, APIView):
 
 
 class AdminLocalUserPasswordView(AdminBaseViewMixin, APIView):
-    """管理端：重置本地账户密码（LDAP 账户密码由 AD 管理，不支持此处重置）。
-
-    重置后撤销该用户全部已签发令牌，强制重新登录。
-    """
+    """管理端：重置本地账户密码（LDAP 账户密码由 AD 管理，不支持此处重置）。"""
 
     module_code = "10"
     module_name = "用户管理"
@@ -264,15 +430,13 @@ class AdminLocalUserPasswordView(AdminBaseViewMixin, APIView):
 
         user.set_password(serializer.validated_data["new_password"])
         user.save()
-
-        # 撤销该用户所有已签发令牌，强制重新登录
-        # noinspection PyPackageRequirements
-        from rest_framework_simplejwt.token_blacklist.models import (
-            BlacklistedToken,
-            OutstandingToken,
+        _revoke_user_tokens(user)
+        record_audit(
+            request,
+            action=AuditActionChoices.USER.value,
+            operation="reset_password",
+            target_type="User",
+            target_id=pk,
+            target_label=user.username,
         )
-
-        for token in OutstandingToken.objects.filter(user=user):
-            BlacklistedToken.objects.get_or_create(token=token)
-
         return resp(code=Errcode.SUCCESS, msg="密码重置成功")

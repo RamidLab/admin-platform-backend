@@ -177,6 +177,86 @@ class UserRole(models.Model, metaclass=SnakeModel):
         return f"{self.user_info.user.username}:{self.role}"
 
 
+class DataScopeTemplate(models.Model, metaclass=SnakeModel):
+    """数据范围模板：一组权限 + 各自的数据范围，角色分配权限时可整单套用。"""
+
+    code = models.CharField(max_length=64)
+    name = models.CharField(max_length=64)
+    description = models.TextField(blank=True, null=True)
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_scope_templates",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "数据范围模板"
+        ordering = ["name"]
+        unique_together = (("code",), ("name",))
+
+    def __str__(self):
+        return f"{self.code}: {self.name}"
+
+
+class DataScopeTemplateItem(models.Model, metaclass=SnakeModel):
+    """数据范围模板明细：权限 + 预设的数据范围与范围明细。"""
+
+    template = models.ForeignKey(DataScopeTemplate, on_delete=models.CASCADE, related_name="items")
+    permission = models.ForeignKey(Permission, on_delete=models.CASCADE)
+    data_scope = models.IntegerField(
+        choices=DataScopeChoices.choices(), default=DataScopeChoices.OWN.value
+    )
+    scope_entries = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("template", "permission")
+        verbose_name = "数据范围模板项"
+
+    def __str__(self):
+        return f"{self.template}:{self.permission}"
+
+
+class AuditActionChoices(BaseEnum):
+    """审计对象的业务分类（通用系统对象；业务域可在接入方扩展）。"""
+
+    USER = 1, "用户"
+    ROLE = 2, "角色"
+    PERMISSION = 3, "权限码"
+    DEPARTMENT = 4, "部门"
+    MENU = 5, "菜单"
+    OTHER = 99, "其他"
+
+
+class AuditLog(models.Model, metaclass=SnakeModel):
+    """管理端变更审计：谁在什么时候把什么改成了什么。"""
+
+    actor = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    action = models.IntegerField(choices=AuditActionChoices.choices())
+    operation = models.CharField(max_length=32)
+    target_type = models.CharField(max_length=64)
+    target_id = models.CharField(max_length=64, blank=True, default="")
+    target_label = models.CharField(max_length=128, blank=True, default="")
+    detail = models.JSONField(default=dict, blank=True)
+    ip = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "管理审计"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["action", "created_at"]),
+            models.Index(fields=["actor", "created_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.get_action_display()} {self.operation} {self.target_label}"
+
+
 class RouteMenu(models.Model, metaclass=SnakeModel):
     title = models.CharField(max_length=64)
     name = models.CharField(max_length=64, unique=True)

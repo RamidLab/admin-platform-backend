@@ -175,6 +175,12 @@ class LocalUserCreateSerializer(serializers.Serializer):
     nickname = serializers.CharField(
         max_length=64, required=False, allow_blank=True, allow_null=True
     )
+    email = serializers.EmailField(required=False, allow_blank=True, allow_null=True)
+    mobile = serializers.CharField(max_length=32, required=False, allow_blank=True, allow_null=True)
+    telephone = serializers.CharField(
+        max_length=32, required=False, allow_blank=True, allow_null=True
+    )
+    department_id = serializers.IntegerField(required=False, allow_null=True)
     is_staff = serializers.BooleanField(default=False, required=False)
     is_superuser = serializers.BooleanField(default=False, required=False)
     role_ids = serializers.ListField(

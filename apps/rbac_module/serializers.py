@@ -2,7 +2,8 @@ from django.db import transaction
 from rest_framework import serializers
 
 from apps.rbac_module.models import (
-    DataScopeChoices,
+    DataScopeTemplate,
+    DataScopeTemplateItem,
     Permission,
     Role,
     RolePermission,
@@ -12,12 +13,38 @@ from apps.rbac_module.models import (
 
 
 class PermissionSerializer(serializers.ModelSerializer):
-    """权限码序列化器"""
+    """权限码序列化器（管理端完整字段，列表与写操作共用）"""
+
+    created_by_name = serializers.CharField(source="created_by.user.username", read_only=True)
+    managed_by_name = serializers.CharField(source="managed_by.name", read_only=True)
 
     class Meta:
         model = Permission
-        fields = ["id", "code", "name", "description", "created_at"]
-        read_only_fields = ["id", "created_at"]
+        fields = [
+            "id",
+            "code",
+            "name",
+            "description",
+            "perm_type",
+            "category",
+            "scope_type",
+            "is_system",
+            "is_active",
+            "department",
+            "managed_by",
+            "created_by",
+            "created_by_name",
+            "managed_by_name",
+            "created_at",
+        ]
+        read_only_fields = [
+            "id",
+            "created_at",
+            "created_by",
+            "created_by_name",
+            "managed_by_name",
+            "is_system",
+        ]
 
 
 class RolePermissionScopeSerializer(serializers.ModelSerializer):
@@ -44,6 +71,63 @@ class RolePermissionSerializer(serializers.ModelSerializer):
         model = RolePermission
         fields = ["id", "permission", "permission_id", "data_scope", "scope_entries", "created_at"]
         read_only_fields = ["id", "created_at"]
+
+
+class DataScopeTemplateItemSerializer(serializers.ModelSerializer):
+    """数据范围模板明细（权限 + 预设范围）。"""
+
+    permission = PermissionSerializer(read_only=True)
+    # 可读可写：GET 要返回权限 ID 供角色套用模板时使用
+    permission_id = serializers.PrimaryKeyRelatedField(
+        queryset=Permission.objects.all(),
+        source="permission",
+    )
+
+    class Meta:
+        model = DataScopeTemplateItem
+        fields = ["id", "permission", "permission_id", "data_scope", "scope_entries"]
+        read_only_fields = ["id"]
+
+
+class DataScopeTemplateSerializer(serializers.ModelSerializer):
+    """数据范围模板（含明细），创建/更新时整单替换 items。"""
+
+    items = DataScopeTemplateItemSerializer(many=True, required=False)
+    item_count = serializers.IntegerField(source="items.count", read_only=True)
+
+    class Meta:
+        model = DataScopeTemplate
+        fields = [
+            "id",
+            "code",
+            "name",
+            "description",
+            "is_active",
+            "items",
+            "item_count",
+            "created_at",
+        ]
+        read_only_fields = ["id", "created_at"]
+
+    @transaction.atomic
+    def create(self, validated_data):
+        items = validated_data.pop("items", [])
+        template = super().create(validated_data)
+        DataScopeTemplateItem.objects.bulk_create(
+            [DataScopeTemplateItem(template=template, **item) for item in items]
+        )
+        return template
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        items = validated_data.pop("items", None)
+        template = super().update(instance, validated_data)
+        if items is not None:
+            template.items.all().delete()
+            DataScopeTemplateItem.objects.bulk_create(
+                [DataScopeTemplateItem(template=template, **item) for item in items]
+            )
+        return template
 
 
 class SimpleRoleSerializer(serializers.ModelSerializer):
@@ -121,7 +205,8 @@ class RoleSerializer(serializers.ModelSerializer):
             scope_entries_data = perm_data.get("scope_entries", [])
             role_perm = RolePermission.objects.create(role=role_instance, **perm_data)
 
-            if perm_data.get("data_scope") == DataScopeChoices.CUSTOM.value and scope_entries_data:
+            # 明细对每一档都可配置（与基础档位取并集），不只 CUSTOM
+            if scope_entries_data:
                 scope_to_create = [
                     RolePermissionScope(role_permission=role_perm, **scope_data)
                     for scope_data in scope_entries_data
