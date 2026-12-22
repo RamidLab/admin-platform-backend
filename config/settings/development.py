@@ -40,6 +40,10 @@ else:
         }
     }
 
+# 开发环境关闭 AD 写联动：配置文件里的 ADManager 段即使打开，本地也不往真实目录写
+# （admp.enabled() 随即为 False，所有调用方按"未启用"静默降级）
+ADMANAGER_PLUS: dict = {}
+
 # 媒体文件保存路径
 MEDIA_URL = ""  # 云存储链接
 MEDIA_ROOT = os.path.join(

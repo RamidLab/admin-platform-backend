@@ -1,3 +1,5 @@
+import logging
+
 from django.db import transaction
 from django.db.models import Count, Q
 from rest_framework.request import Request
@@ -18,6 +20,20 @@ from platform_core.rbac_module.audit import record_audit
 from platform_core.rbac_module.models import AuditActionChoices, Role, UserRole
 from platform_core.rbac_module.services import RBACService
 from platform_core.tenant_module.models import PLATFORM_TENANT_ID, Tenant
+from platform_core.user_module import admp
+from platform_core.user_module.admp_sync import (
+    create_user_from_platform as ad_create_user,
+)
+from platform_core.user_module.admp_sync import (
+    reset_password_in_ad as ad_reset_password,
+)
+from platform_core.user_module.admp_sync import (
+    split_display_name,
+)
+from platform_core.user_module.admp_sync import (
+    update_user_from_platform as ad_update_user,
+)
+from platform_core.user_module.ldap_cache import invalidate_user_dn_cache
 from platform_core.user_module.models import AuthSourceChoices, Department, User, UserInfo
 from platform_core.user_module.serializers import (
     AdminUserSerializer,
@@ -25,6 +41,8 @@ from platform_core.user_module.serializers import (
     PasswordResetSerializer,
     UserRoleAssignSerializer,
 )
+
+logger = logging.getLogger(__name__)
 
 #: 外部租户只允许绑定这一个平台内置角色；平台治理角色不对外发放
 TENANT_ALLOWED_ROLE_CODES = frozenset({"TENANT_ADMIN"})
@@ -341,9 +359,24 @@ class AdminUserDetailView(TenantUserAdminMixin, APIView):
         user.save()
 
         if hasattr(user, "info"):
-            for field in ("desc", "gender", "nickname", "mobile", "telephone"):
+            for field in ("desc", "gender", "mobile", "telephone"):
                 if field in data:
                     setattr(user.info, field, data[field] or None)
+            # 姓名这一列对 LDAP 账户是 AD 姓名的镜像（列表上显示的 real_name 由它来）。
+            # 空值不清写：编辑弹窗若因为某种原因没带上姓名，一次"没改就保存"会把 AD 里的
+            # 姓名改写成登录名——那是不可逆的人事信息损失。本地账户可以清空。
+            nickname = str(data.get("nickname") or "").strip()
+            if "nickname" in data:
+                if nickname:
+                    user.info.nickname = nickname
+                    # `real_name` 是 last_name+first_name 拼的（只读镜像）。不同步这两列，
+                    # 保存后列表/头像处仍显示旧名，要等下次 LDAP 登录才自愈——先把账对齐。
+                    given, surname = split_display_name(nickname)
+                    user.first_name = given
+                    user.last_name = surname
+                    user.save(update_fields=["first_name", "last_name"])
+                elif user.info.auth_source == AuthSourceChoices.LOCAL.value:
+                    user.info.nickname = None
             if "department_id" in data:
                 dept_id = data["department_id"]
                 target_tid = (
@@ -361,6 +394,7 @@ class AdminUserDetailView(TenantUserAdminMixin, APIView):
                 user.info.department_id = dept_id
             user.info.save()
 
+        ad_disable_result = None
         if tenant_change:
             from_id, to_id, target = tenant_change
             with transaction.atomic():
@@ -384,6 +418,19 @@ class AdminUserDetailView(TenantUserAdminMixin, APIView):
                 info.save(update_fields=["tenant", "department", "auth_source"])
             _revoke_user_tokens(user)
             mark_tenant_change(user.pk)
+            if to_id != PLATFORM_TENANT_ID:
+                # 域账号必须停用，否则这个人还能拿平台域账号登录。网络调用不进事务，
+                # 失败不回滚，但要在响应和审计里说清楚；改名也会让缓存的 DN 失效。
+                ad_disable_result = admp.disable_user(user.username)
+                invalidate_user_dn_cache(user.username)
+            logger.info(
+                "[tenant] user %s tenant %s -> %s by %s (ad=%s)",
+                user.username,
+                from_id,
+                to_id,
+                request.user.username,
+                ad_disable_result.ok if ad_disable_result else "-",
+            )
 
         if data.get("is_active") is False:
             _revoke_user_tokens(user)
@@ -391,6 +438,8 @@ class AdminUserDetailView(TenantUserAdminMixin, APIView):
         if tenant_change:
             detail["tenant_from"] = tenant_change[0]
             detail["tenant_to"] = tenant_change[1]
+            if ad_disable_result is not None:
+                detail["ad_disabled"] = ad_disable_result.ok
         record_audit(
             request,
             action=AuditActionChoices.USER.value,
@@ -400,7 +449,44 @@ class AdminUserDetailView(TenantUserAdminMixin, APIView):
             target_label=user.username,
             detail=detail,
         )
-        return resp(code=Errcode.SUCCESS, msg="更新成功")
+
+        effective_tenant = (
+            user.info.tenant_id
+            if getattr(user, "info", None) is not None and user.info.tenant_id is not None
+            else PLATFORM_TENANT_ID
+        )
+        if effective_tenant != PLATFORM_TENANT_ID:
+            # 外部租户的人不该出现在平台域的目录里，改名改手机也别往 AD 写。
+            if ad_disable_result is not None and not ad_disable_result.ok:
+                # 归属已经改了，但域账号还活着——必须让操作员看见，不能吞在成功里。
+                return resp(
+                    code=Errcode.SUCCESS,
+                    msg=f"归属已更新，但 AD 账号停用失败：{ad_disable_result.message}",
+                    ad_sync={"ok": False, "message": ad_disable_result.message},
+                )
+            msg = "更新成功（外部租户账号，未写入 AD）"
+            ad_msg = "外部租户账号不同步 AD"
+            if ad_disable_result is not None and admp.enabled():
+                msg = "更新成功，AD 账号已停用"
+                ad_msg = f"AD 账号已停用：{ad_disable_result.message}"
+            return resp(code=Errcode.SUCCESS, msg=msg, ad_sync={"ok": True, "message": ad_msg})
+
+        ad_result = ad_update_user(user.username, dict(data))
+        # 改名会连带改 DN（CN 是 RDN 的一部分），而 django-auth-ldap 把 DN 缓存了一小时：
+        # 不失效的话，改完名字这个人下一次登录仍按旧 DN 绑定，AD 直接拒。
+        if ad_result.ok and str(data.get("nickname") or "").strip():
+            invalidate_user_dn_cache(user.username)
+        message = "更新成功"
+        if not ad_result.ok:
+            message = f"平台资料已更新，但 AD 同步失败：{ad_result.message}"
+            logger.warning("[admp] update_user %s failed: %s", user.username, ad_result.message)
+        elif admp.enabled():
+            message = "更新成功，AD 已同步"
+        return resp(
+            code=Errcode.SUCCESS,
+            msg=message,
+            ad_sync={"ok": ad_result.ok, "message": ad_result.message},
+        )
 
     def delete(self, request: Request, pk: int, **kwargs) -> Response:
         """停用账号并撤销令牌（软停用，用户行与历史关联保留）。"""
@@ -425,7 +511,27 @@ class AdminUserDetailView(TenantUserAdminMixin, APIView):
             target_id=pk,
             target_label=user.username,
         )
-        return resp(code=Errcode.SUCCESS, msg="账号已停用")
+        # 停用要同步到 AD，否则 LDAP 登录仍会成功、平台账户却是停用态。
+        # 外部租户账号本来就不在平台目录里，不写。
+        ad_result = admp.AdmpResult(True, "外部租户账号不同步 AD")
+        effective_tenant = (
+            user.info.tenant_id
+            if getattr(user, "info", None) is not None and user.info.tenant_id is not None
+            else PLATFORM_TENANT_ID
+        )
+        if effective_tenant == PLATFORM_TENANT_ID:
+            ad_result = ad_update_user(user.username, {"is_active": False})
+        message = "账号已停用"
+        if not ad_result.ok:
+            message = f"平台账号已停用，但 AD 停用失败：{ad_result.message}"
+            logger.warning("[admp] disable %s failed: %s", user.username, ad_result.message)
+        elif admp.enabled() and effective_tenant == PLATFORM_TENANT_ID:
+            message = "账号已停用，AD 已同步"
+        return resp(
+            code=Errcode.SUCCESS,
+            msg=message,
+            ad_sync={"ok": ad_result.ok, "message": ad_result.message},
+        )
 
 
 class AdminUserBatchView(TenantUserAdminMixin, APIView):
@@ -781,17 +887,51 @@ class AdminLocalUserCreateView(TenantUserAdminMixin, APIView):
             target_label=user.username,
             detail={"is_staff": is_staff, "role_ids": role_ids, "tenant_id": tenant_id},
         )
+        serialized = AdminUserSerializer(
+            User.objects.select_related("info", "info__tenant").get(pk=user.pk)
+        ).data
+        # 外部租户账号不碰 AD：平台账户建好即可，目录里不该出现租户公司的人。
+        if into_tenant:
+            return resp(
+                data=serialized,
+                code=Errcode.SUCCESS,
+                msg="外部租户账号已创建（未同步 AD）",
+                ad_sync={"ok": True, "message": "外部租户账号不同步 AD"},
+            )
+
+        # AD 联动：平台账号已建成，再尝试在 AD 建同名账号。AD 失败不回滚平台，
+        # 但必须把失败原话说给操作员，不能让人以为 LDAP 登录已经可用。
+        ad_result = ad_create_user(
+            username,
+            data["password"],
+            nickname=data.get("nickname"),
+            email=user.email,
+            extra={
+                "mobile": data.get("mobile"),
+                "telephone": data.get("telephone"),
+                "department_id": data.get("department_id"),
+            },
+        )
+        message = "本地账户创建成功"
+        if not ad_result.ok:
+            message = f"平台账户已创建，但 AD 同步失败：{ad_result.message}"
+            logger.warning("[admp] create_user %s failed: %s", username, ad_result.message)
+        elif admp.enabled():
+            message = "本地账户创建成功，AD 账号已同步"
         return resp(
-            data=AdminUserSerializer(
-                User.objects.select_related("info", "info__tenant").get(pk=user.pk)
-            ).data,
+            data=serialized,
             code=Errcode.SUCCESS,
-            msg="本地账户创建成功",
+            msg=message,
+            ad_sync={"ok": ad_result.ok, "message": ad_result.message},
         )
 
 
 class AdminLocalUserPasswordView(TenantUserAdminMixin, APIView):
-    """管理端：重置本地账户密码（LDAP 账户密码由 AD 管理，不支持此处重置）。"""
+    """管理端：重置账户密码。
+
+    本地账户口令归平台库；LDAP 账户口令在 AD 里——只有 AD 联动启用时才允许在这里重置
+    并写回 AD，未启用时沿用旧口径交给 AD 管理员处理。
+    """
 
     module_code = "10"
     module_name = "用户管理"
@@ -807,7 +947,15 @@ class AdminLocalUserPasswordView(TenantUserAdminMixin, APIView):
             return foreign
 
         info = getattr(user, "info", None)
-        if info is None or info.auth_source != AuthSourceChoices.LOCAL.value:
+        if info is None:
+            return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg="用户资料缺失，无法重置")
+        is_ldap = info.auth_source == AuthSourceChoices.LDAP.value
+        if not is_ldap and info.auth_source != AuthSourceChoices.LOCAL.value:
+            return resp(
+                code=Errcode.CLIENT_INVALID_PARAMS,
+                msg="仅本地账户支持重置密码（LDAP 账户请由 AD 管理员处理）",
+            )
+        if is_ldap and not admp.enabled():
             return resp(
                 code=Errcode.CLIENT_INVALID_PARAMS,
                 msg="仅本地账户支持重置密码（LDAP 账户请由 AD 管理员处理）",
@@ -820,8 +968,15 @@ class AdminLocalUserPasswordView(TenantUserAdminMixin, APIView):
         serializer = PasswordResetSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        user.set_password(serializer.validated_data["new_password"])
+        new_password = serializer.validated_data["new_password"]
+        user.set_password(new_password)
         user.save()
+        # 只有 LDAP 账户的口令在 AD 里生效——它们的登录走 AD，平台库这枚密码根本用不上，
+        # 不同步就是"重置成功"却登不进去。本地账户的口令归平台库，不碰 AD。
+        ad_result = admp.AdmpResult(True)
+        if is_ldap:
+            ad_result = ad_reset_password(user.username, new_password)
+
         _revoke_user_tokens(user)
         record_audit(
             request,
@@ -831,4 +986,14 @@ class AdminLocalUserPasswordView(TenantUserAdminMixin, APIView):
             target_id=pk,
             target_label=user.username,
         )
-        return resp(code=Errcode.SUCCESS, msg="密码重置成功")
+        message = "密码重置成功"
+        if not ad_result.ok:
+            message = f"平台侧密码已重置，但 AD 改密失败：{ad_result.message}"
+            logger.warning("[admp] reset_password %s failed: %s", user.username, ad_result.message)
+        elif admp.enabled() and is_ldap:
+            message = "密码重置成功，AD 已同步"
+        return resp(
+            code=Errcode.SUCCESS,
+            msg=message,
+            ad_sync={"ok": ad_result.ok, "message": ad_result.message},
+        )

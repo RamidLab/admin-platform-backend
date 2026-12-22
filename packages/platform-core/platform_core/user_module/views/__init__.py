@@ -3,10 +3,13 @@ __all__ = [
     "UserProfileView",
     "UserPreferenceView",
     "AdminUserListView",
+    "AdConnectionView",
+    "AdUserListView",
     "DepartmentListView",
     "DepartmentDetailView",
 ]
 
+from .ad_views import AdConnectionView, AdUserListView
 from .admin_views import AdminUserListView
 from .base_views import UserBaseViewMixin
 from .department_views import DepartmentDetailView, DepartmentListView

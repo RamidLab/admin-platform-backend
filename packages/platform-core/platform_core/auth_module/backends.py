@@ -18,6 +18,7 @@ from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from config import settings
 from platform_core.core.errors.codes import Errcode
 from platform_core.core.errors.exceptions import BusinessException
+from platform_core.user_module.ldap_cache import invalidate_user_dn_cache
 from platform_core.user_module.models import AuthSourceChoices, UserInfo
 
 logger = logging.getLogger(__name__)
@@ -133,6 +134,10 @@ class CustomLDAPBackend(LDAPBackend):
         except ldap.INVALID_CREDENTIALS as e:
             logger.warning(f"LDAP 认证失败，用户: {username}，原因: 无效凭证，错误：{str(e)}")
             audit_logger.warning("LOGIN_FAIL user=%s reason=invalid_credentials", username)
+            # 被拒有两种可能：密码真错，或缓存的 DN 已经过期（AD 里改过名/挪过位置）。
+            # 这里只清缓存、不自动重试——重试会让一次错误密码产生两次 bind，撞 AD 的锁定策略；
+            # 清掉之后下一次输入就会重新搜索、拿到新 DN。
+            invalidate_user_dn_cache(username)
             raise BusinessException(Errcode.AUTH_INVALID_CREDENTIALS, "用户名或密码错误")
 
         except ldap.SERVER_DOWN as e:

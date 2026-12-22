@@ -140,6 +140,16 @@ uv sync --extra ldap
 否则只走本地账号 `ModelBackend`，其余功能不受影响。连通性排查：`uv run python
 scripts/ldap_check.py`。
 
+### 6. AD 账号写联动（可选，默认关闭）
+
+平台新建/修改/停用/重置账号、新建部门时可经 **ADManager Plus REST API** 同步写入 AD。
+它独立于上面的 LDAP 登录（不需要 `--extra ldap`），在 `config/.config.json5` 加 `ADManager` 段并
+`enabled=true` 即启用（`url` / `login_name` / `password` / `domain` 必填，`user_ou_dn` /
+`ou_root_dn` / `product_name` / `auth_domain` / `user_template` 可选，样例见
+`config/.config.example.json5`）。缺段或 `enabled=false` 时联动层静默禁用，只写本地库、不联网；
+`DJANGO_ENV=development` / `testing` 下强制禁用，本地开发不会写真实 AD。管理页可通过
+`GET /api/user/admin/ad/connection` 查看启用状态与连通性。
+
 ## 常用开发命令
 
 ```bash

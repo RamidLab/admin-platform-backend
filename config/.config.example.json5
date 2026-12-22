@@ -11,6 +11,8 @@
   //   SpecialUser  只用本地账号时，填 LOCAL_FOUNDER_ADMIN 一项就够登录；
   //   Base / AD    仅在使用 LDAP/AD 域账号时保留，且需先 `uv sync --extra ldap`
   //                （未装依赖或不填 Base.AUTH_LDAP_SERVER_URI ⇒ LDAP 不启用）；
+  //   ADManager    仅在使用 AD 账号写联动（ADManager Plus REST）时保留并 enabled=true；
+  //                缺段或 enabled=false ⇒ 平台只写本地库，不向 AD 同步；
   //   Storage      样例里以注释形式给出（段只要存在且非空就会切到 S3 后端，
   //                空段也算）：用 MinIO/S3 时整段取消注释并填值，否则保持本地存储；
   //   Permission   代码已有默认值（前缀 AC_ 与七个动作码），只在需要改口径时覆盖；
@@ -54,6 +56,31 @@
     // 绑定账户密码
     "AUTH_LDAP_BIND_PASSWORD": ""
   },
+
+  // ── AD 账号联动（ADManager Plus REST，可选：默认关闭）─────────────────
+  // 功能：平台新建/修改/停用/重置账号、新建部门时，通过 ADManager Plus REST API
+  //       同步写入 AD（与上面 LDAP 登录段各自独立，不装 ldap extra 也能启用写联动）。
+  // 开关：enabled=true 且 url/login_name/password/domain 齐全才生效；否则联动层静默禁用，
+  //       平台只写本地库。本地开发（DJANGO_ENV=development/testing）强制禁用，不会写真实 AD。
+  // 凭据：login_name 是 ADManager Plus 平台的内置管理员，登录域默认
+  //       "ADManager Plus Authentication"（可用 auth_domain 覆盖）；domain 是目标 AD 域。
+  // 可按需保留整段并改成自己的值；不用就整段删掉或保持 enabled=false。
+  //
+  // "ADManager": {
+  //   "enabled": false,
+  //   "url": "http://admanager.example.internal:8080",
+  //   "login_name": "admin",
+  //   "password": "change-me",
+  //   "domain": "example.internal",
+  //   "auth_domain": "ADManager Plus Authentication",
+  //   "product_name": "ADManager",
+  //   // 新建账号统一落这个 OU（必须位于 AUTH_LDAP_USER_SEARCH 的搜索基之内，否则查不到人）
+  //   "user_ou_dn": "OU=users,DC=example,DC=internal",
+  //   // 新建部门对应 OU 的根；不填则建部门时明确提示未同步，不会猜域名
+  //   "ou_root_dn": "DC=example,DC=internal",
+  //   // 可选：CreateUser 使用的模板名（决定能写哪些扩展属性），一般留空
+  //   "user_template": ""
+  // },
 
   // ── AD 目录结构（可选：仅 LDAP 启用时读取，缺一即配置报错）───────────
   "AD": {

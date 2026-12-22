@@ -102,6 +102,9 @@ CONFIG_JSON5_PATH=/app/config/.config.production.json5
   模式 B 用现成实例时写真实地址，不能用 compose 服务名）。
 - 用域账号才写 `Base` + `AD`，且镜像要改为装 LDAP extra 构建
   （`Dockerfile` 里把 `uv sync --frozen --no-dev --no-install-project` 加上 `--extra ldap`）。
+- 要用 AD 账号写联动（平台建号/改部门同步 AD）才写 `ADManager` 段并 `enabled=true`；它与
+  LDAP extra 无关，`url`/`login_name`/`password`/`domain` 必填，`user_ou_dn` 必须落在登录搜索基之内，
+  `ou_root_dn` 缺失时建部门只提示未同步。不配置则完全只写平台库。
 - **不要留空的 `Storage` 段**：settings 只判断段是否存在且非空，空值段会把默认存储切成
   凭据为空的 S3 后端。
 

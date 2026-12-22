@@ -1,6 +1,7 @@
 from django.urls import include, path
 
 from platform_core.user_module import views
+from platform_core.user_module.views.ad_views import AdConnectionView, AdUserListView
 from platform_core.user_module.views.admin_views import (
     AdminLocalUserCreateView,
     AdminLocalUserPasswordView,
@@ -34,6 +35,9 @@ router.register(
 )
 router.register(r"user/admin/departments", DepartmentListView, name="DepartmentList")
 router.register(r"user/admin/departments/<int:pk>", DepartmentDetailView, name="DepartmentDetail")
+# AD 联动（可选能力，配置未启用时诊断接口返回 enabled=False，不联网）
+router.register(r"user/admin/ad/connection", AdConnectionView, name="AdConnection")
+router.register(r"user/admin/ad/users", AdUserListView, name="AdUsers")
 
 urlpatterns = [
     path("", include(router.urls)),

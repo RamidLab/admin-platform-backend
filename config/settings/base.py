@@ -244,6 +244,14 @@ ALL_FOUNDER_ADMIN_USERS = list(
     dict.fromkeys([*LDAP_FOUNDER_ADMIN_USERS, *_LOCAL_FOUNDER_ADMIN_USERS])
 )
 
+# ══════════════════════════════════════════════════════════════════
+# AD 账号联动（ADManager Plus，可选写联动，默认关闭）
+# ══════════════════════════════════════════════════════════════════
+# 配置段 `ADManager` 缺失或 enabled 为假 ⇒ 联动层静默禁用：建号/改资料/启停/重置密码都只写
+# 平台库、不联网；配置齐全并 enabled=true 时才通过 ADManager Plus REST API 写回 AD。
+# 字段说明见 config/.config.example.json5；不依赖 django-auth-ldap 可选 extra。
+ADMANAGER_PLUS = config.get("ADManager") or {}
+
 # ===== 权限/设备配置（供 utils.get_perm_code、auth 服务读取） =====
 PERMISSION_CONFIG = {
     "permission_prefix": "AC_",
@@ -263,6 +271,20 @@ DEVICE_CONFIG = {"max_pc_device_limit": 5, "max_mobile_device_limit": 5, **confi
 # ══════════════════════════════════════════════════════════════════
 # LDAP / AD（可选）
 # ══════════════════════════════════════════════════════════════════
+# 映射 LDAP/AD 属性到 Django 用户模型。映射表始终定义（不依赖 LDAP 是否启用），
+# 方便未启用域账号的环境也能做配置自检。
+# **刻意不映射 `username`**：`AUTH_LDAP_ALWAYS_UPDATE_USER=True` 时 django_auth_ldap 会把
+# 映射到的属性 `setattr` 到本地 user 对象并保存，映射 username 等于允许目录的
+# `sAMAccountName` 就地改写本地账户主标识。登录查找由 `AUTH_LDAP_USER_SEARCH` 的过滤器
+# `(sAMAccountName=%(user)s)` 负责，与本映射无关。
+LDAP_USER_ATTR_MAP = {
+    "first_name": "givenName",
+    "last_name": "sn",
+    "email": "mail",
+}
+# 管理员与普通用户共用同一份映射（backends 按账号类型切换时引用）
+LDAP_ADMIN_ATTR_MAP = LDAP_USER_ATTR_MAP
+
 LDAP_ENABLED = _LDAP_INSTALLED and bool(config.get("Base", {}).get("AUTH_LDAP_SERVER_URI"))
 
 if LDAP_ENABLED:
@@ -273,16 +295,7 @@ if LDAP_ENABLED:
     AUTH_LDAP_BIND_DN = _base["AUTH_LDAP_BIND_DN"]  # 服务账户 DN
     AUTH_LDAP_BIND_PASSWORD = _base["AUTH_LDAP_BIND_PASSWORD"]  # 服务账户密码
 
-    # 映射 LDAP/AD 属性到 Django 用户模型
-    # AUTH_LDAP_USER_ATTR_MAP 供 django_auth_ldap 使用；LDAP_ADMIN/USER_ATTR_MAP 供 backends 按账号类型切换
-    LDAP_USER_ATTR_MAP = {
-        "first_name": "givenName",
-        "last_name": "sn",
-        "email": "mail",
-        "username": "sAMAccountName",
-    }
     AUTH_LDAP_USER_ATTR_MAP = LDAP_USER_ATTR_MAP
-    LDAP_ADMIN_ATTR_MAP = LDAP_USER_ATTR_MAP
 
     AUTH_LDAP_GROUP_SEARCH = LDAPSearch(
         _ad["GROUP_SEARCH_BASE"],

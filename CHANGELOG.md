@@ -15,6 +15,8 @@
 
 ### Added
 
+- **AD 账号联动（可选公共能力，默认关闭）**：新增 `user_module/admp.py`（ADManager Plus REST 客户端）、`admp_sync.py`（用户/部门字段到 AD 属性的映射与编排）、`ldap_cache.py`（改名后 DN 缓存失效），以及 `GET /user/admin/ad/connection`、`GET /user/admin/ad/users` 诊断端点；用户创建/编辑/停用/重置密码与部门创建/改名/删除在 `ADManager` 配置启用时同步 AD，失败通过响应信封 `ad_sync` 如实告知操作员，未启用时不联网、行为与之前一致；外部租户账号与部门不写 AD。默认关闭，配置写法见 `config/.config.example.json5`；开发/测试 settings 强制禁用。同步修正 LDAP 属性映射不再覆写 `username`，并在登录凭据被拒时清除缓存的 DN。
+
 - **系统管理公共能力对齐**：用户资料补充 `tenantId` / `isPlatformTenant`；新增 `GET /user/admin/tenant-stats` 按租户分组计数；用户角色读取按当前租户收窄；RBAC 权限计算过滤已禁用权限、补齐 `DEPT_TREE` 范围权重、范围明细对任意档位生效；数据范围模板校验租户可授予权限码；补充租户分组回归用例。
 - **多租户后端能力**：新增租户模块与平台租户种子，提供租户管理、停用与影响面接口；登录支持租户编码并按租户签发/校验 JWT；用户、部门、角色、数据范围模板与操作审计按租户归属隔离；租户管理员与平台专用端点权限分离；补充租户与系统管理端接口回归用例。
 

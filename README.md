@@ -247,7 +247,9 @@ docker `env_file` / systemd `EnvironmentFile` 提供。
 `SpecialUser`（`LOCAL_FOUNDER_ADMIN` 本地创世管理员、`LDAP_*` 名单）、
 `Permission`（前缀与动作码，缺省 `AC_` + menu/list/retrieve/create/update/partial_update/destroy）、
 `Device`（两端设备数上限，缺省各 5）、`Storage`（给了 ENDPOINT/ACCESS_KEY/SECRET_KEY/BUCKET
-就切到 S3/MinIO，否则回落本地存储）、`Base` + `AD`（仅在使用 LDAP 且已装可选 extra 时读取）。
+就切到 S3/MinIO，否则回落本地存储）、`Base` + `AD`（仅在使用 LDAP 且已装可选 extra 时读取）、
+`ADManager`（AD 账号写联动，默认关闭；`enabled=true` 且 `url`/`login_name`/`password`/`domain` 齐全时
+平台账号与部门写操作同步 ADManager Plus，失败经响应信封 `ad_sync` 如实提示，未启用时不联网）。
 
 ## Permission codes
 

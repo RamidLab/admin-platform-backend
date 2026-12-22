@@ -9,6 +9,9 @@ from .base import *
 
 DEBUG = True
 
+# 测试默认不启用 AD 写联动（需要验证联动行为的用例自行 override_settings）
+ADMANAGER_PLUS: dict = {}
+
 ALLOWED_HOSTS = []
 
 DATABASES = {

@@ -37,6 +37,11 @@ drf-spectacular。包管理：**uv**（`uv.lock` 入库）。可选增强：`uv 
 `uv sync --extra ldap` → 在 `.config.json5` 补 `Base` + `AD` 两段。`settings.LDAP_ENABLED`
 由"依赖已装且配了 `Base.AUTH_LDAP_SERVER_URI`"共同决定，缺任一条就只走 `ModelBackend`。
 
+AD 账号写联动是另一项可选能力（默认关闭）：在 `.config.json5` 加 `ADManager` 段并 `enabled=true`
+（`url`/`login_name`/`password`/`domain` 必填，可选 `user_ou_dn`/`ou_root_dn`/`product_name`/`auth_domain`），
+建号/改资料/启停/重置密码/建部门即同步 ADManager Plus；缺段或 `enabled=false` 时只写本地库、不联网，
+开发/测试 settings 强制禁用。接口字段见 `config/.config.example.json5`，诊断端点 `GET /user/admin/ad/connection`。
+
 要 Postgres/Redis/MinIO：`.\docker\ctl.ps1 start`（`-e dev|prod`），并设 `DB_ENGINE=postgres`、
 `REDIS_URL=redis://127.0.0.1:6379`。
 
