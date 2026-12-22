@@ -9,6 +9,8 @@
 
 ### Changed
 
+- **文档**：`AGENTS.md` 补充模板同步与回馈规范入口（根 `docs/template-sync.md`），说明公共层归属、模板到业务项目的同步步骤与业务项目回馈通用修复的流程。
+
 - **公共能力包化**：`core`、`auth_module`、`user_module`、`rbac_module`、`resource_module`、`tenant_module` 迁入 `packages/platform-core`（发行名 `platform-core`，导入路径 `platform_core.*`），根项目改用 uv workspace 路径依赖；迁移文件与 app label 保持不变，模板仍可零外部服务直接运行，并为后续发布私有 PyPI 做准备。
 
 ### Added

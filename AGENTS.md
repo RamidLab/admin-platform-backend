@@ -17,6 +17,7 @@ drf-spectacular。包管理：**uv**（`uv.lock` 入库）。可选增强：`uv 
 ## 提交与发布
 
 跨仓通用规范见 [`../docs/git-workflow.md`](../docs/git-workflow.md)（复制单套模板时请一并保留根 `docs/git-workflow.md`）。
+模板同步与回馈规范见 [`../docs/template-sync.md`](../docs/template-sync.md)：公共层（`packages/platform-core`）由模板维护，业务项目同步模板后只覆盖公共包并按 Release 说明补齐接线；项目发现的通用修复按该文档拆分、中性化并回馈模板，不直接修改公共源码后长期分叉。
 要点：提交信息 `type(scope): 正式中文描述`，不写版本号/阶段标识；主分支保持线性；非 chore 提交同步更新
 `CHANGELOG.md` 的 `## [Unreleased]`（英文分类、扁平中文条目）；发布批次最后一笔收口版本，把 `Unreleased`
 升为 `## [x.y.z] - YYYY-MM-DD` 并同步 `pyproject.toml` / `uv.lock` 与 `vX.Y.Z` tag；版本递增规则、tag/Release
