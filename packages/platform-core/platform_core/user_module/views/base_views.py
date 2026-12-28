@@ -27,4 +27,4 @@ class UserBaseViewMixin(BaseViewMixin):
     permission_classes = [ActionPermission]
     serializer_class = UserSerializer
 
-    queryset = User.objects.select_related("info").all()
+    queryset = User.objects.select_related("info", "info__tenant").all()

@@ -39,3 +39,39 @@ class TestUserProfile(ApiTestCase):
         client = self.auth_client(user)
         resp = client.put("/api/user/info", {}, format="json")
         assert resp.status_code == 200
+
+
+class TestProfileTenantFields(ApiTestCase):
+    """个人资料携带租户名称/编码：前端左上角 Logo 与头像弹窗租户标识的数据来源。"""
+
+    def test_external_tenant_fields(self):
+        from platform_core.tenant_module.models import Tenant
+
+        tenant = Tenant.objects.create(code="ACME", name="acme capital")
+        user = SuperUserFactory()
+        user.info.tenant = tenant
+        user.info.save(update_fields=["tenant"])
+
+        resp = self.auth_client(user).get("/api/user/info")
+        assert resp.status_code == 200
+        data = resp.data["data"]
+        assert data["tenantId"] == tenant.pk
+        assert data["tenantName"] == "acme capital"
+        assert data["tenantCode"] == "ACME"
+        assert data["isPlatformTenant"] is False
+
+    def test_platform_tenant_fields(self):
+        from platform_core.tenant_module.models import Tenant
+
+        tenant = Tenant.objects.get(pk=0)
+        user = SuperUserFactory()
+        user.info.tenant = tenant
+        user.info.save(update_fields=["tenant"])
+
+        resp = self.auth_client(user).get("/api/user/info")
+        assert resp.status_code == 200
+        data = resp.data["data"]
+        assert data["tenantId"] == 0
+        assert data["tenantName"] == "平台方（自有）"
+        assert data["tenantCode"] == "PLATFORM"
+        assert data["isPlatformTenant"] is True

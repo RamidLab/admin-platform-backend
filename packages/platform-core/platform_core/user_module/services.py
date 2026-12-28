@@ -88,6 +88,9 @@ class UserService:
                 "name": dept.name,
             }
 
+        tenant = getattr(user.info, "tenant", None)
+        tenant_id = getattr(user.info, "tenant_id", None) or 0
+
         return {
             "userId": user_data.get("id"),
             "username": user_data.get("username"),
@@ -103,6 +106,9 @@ class UserService:
             "nickname": nickname,
             "department": department,
             # 多租户：前端据此决定内部菜单与范围选项是否下发；租户 0 即平台方
-            "tenantId": getattr(user.info, "tenant_id", None) or 0,
-            "isPlatformTenant": (getattr(user.info, "tenant_id", None) or 0) == 0,
+            "tenantId": tenant_id,
+            # 租户名称/编码：前端 Logo 与头像弹窗的租户标识直接取这里
+            "tenantName": getattr(tenant, "name", "") or "",
+            "tenantCode": getattr(tenant, "code", "") or "",
+            "isPlatformTenant": tenant_id == 0,
         }

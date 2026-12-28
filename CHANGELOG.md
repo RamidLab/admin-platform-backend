@@ -5,6 +5,12 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，并遵循
 [语义化版本控制](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Added
+
+- **个人资料接口补充租户字段（通用能力）**：`UserService.build_user_profile` 返回 `tenantName`、`tenantCode`（与 `tenantId`/`isPlatformTenant` 同源，两仓 platform-core 同源）；`UserBaseViewMixin.queryset` 增加 `select_related("info__tenant")`；`test_profile.py` 新增租户字段单测 2 条（共 6 条）。
+
 ## [0.3.0] - 2026-12-28
 
 - **偏好注册表严格对象校验（通用能力）**：`preference_registry.py` 新增 `PreferenceProperty(kind: bool|int, min, max)` 与 `strict_object` 类型（只允许 `v` 与声明字段，逐字段校验布尔/整数类型与数值区间），供业务仓注册受约束的对象偏好；`test_preferences.py` 增至 37 条。
