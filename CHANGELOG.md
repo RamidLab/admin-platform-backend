@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-28
+
 ### Changed
 
 - **文档**：`AGENTS.md` 补充模板同步与回馈规范入口（根 `docs/template-sync.md`），说明公共层归属、模板到业务项目的同步步骤与业务项目回馈通用修复的流程。
@@ -182,7 +184,8 @@
   移除代码从未读取的占位项；`README.md` 的环境变量表按 `os.environ` 实读清单重写
   （包括"环境变量不会被自动加载，需 `uv run --env-file` 或部署侧 env 注入"这一事实）。
 
-[unreleased]: https://github.com/RamidLab/admin-platform-backend/compare/v0.2.0...HEAD
+[unreleased]: https://github.com/RamidLab/admin-platform-backend/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/RamidLab/admin-platform-backend/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.0...v0.1.1
