@@ -22,6 +22,7 @@ router = APIViewRouter()
 # ── 用户端 ──
 router.register(r"user/info", views.UserProfileView, name="UserProfile")
 router.register(r"user/preferences", views.UserPreferenceView, name="UserPreference")
+router.register(r"config/public", views.PublicConfigView, name="PublicConfig")
 
 # ── 管理端 ──
 router.register(r"user/admin/list", AdminUserListView, name="AdminUserList")

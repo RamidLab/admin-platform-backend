@@ -95,3 +95,35 @@ class UserPreferenceView(UserBaseViewMixin, APIView):
         if not deleted:
             return resp(code=Errcode.USER_PREFERENCE_NOT_FOUND, msg=f"偏好 {key} 不存在")
         return resp(data=None, code=Errcode.SUCCESS, msg=f"偏好 {key} 删除成功")
+
+
+class PublicConfigView(APIView):
+    """公共配置（登录即可）：前端读取界面默认口径。
+
+    目前只暴露组织单元默认称谓（Django settings.ORG_UNIT_TERM：team=团队 / department=部门），
+    作为个人偏好未设置时的默认值；平台默认团队、模板默认部门在各自 settings 中配置。
+    """
+
+    module_code = None
+    submodule_code = None
+    route_name = None
+    submodule_name = "公共配置"
+
+    view_type = "PUBLIC"
+    scope_type = "GLOBAL"
+
+    @staticmethod
+    def _normalize_term(raw) -> str:
+        term = str(raw or "").strip().lower()
+        if term in ("department", "team"):
+            return term
+        return "department"
+
+    def get(self, request: Request, *args, **kwargs) -> Response:
+        from django.conf import settings
+
+        return resp(
+            data={"org_unit_term": self._normalize_term(getattr(settings, "ORG_UNIT_TERM", "department"))},
+            code=Errcode.SUCCESS,
+            msg="获取成功",
+        )

@@ -1,5 +1,6 @@
 """用户模块测试：用户偏好"""
 
+from django.test import override_settings
 from rest_framework.test import APIClient
 
 from apps.tests.base import ApiTestCase
@@ -100,3 +101,19 @@ class TestUserPreference(ApiTestCase):
         assert resp.data["data"] == []
         resp = other_client.get("/api/user/preferences", {"key": KEY})
         assert resp.status_code == 404
+
+
+class TestPublicConfig(ApiTestCase):
+    """公共配置接口：组织单元默认称谓（settings.ORG_UNIT_TERM）。"""
+
+    @override_settings(ORG_UNIT_TERM="team")
+    def test_org_unit_term_default_from_settings(self):
+        resp = self.client.get("/api/config/public")
+        assert resp.status_code == 200
+        assert resp.data["data"]["org_unit_term"] == "team"
+
+    @override_settings(ORG_UNIT_TERM="unknown")
+    def test_org_unit_term_invalid_falls_back_department(self):
+        resp = self.client.get("/api/config/public")
+        assert resp.status_code == 200
+        assert resp.data["data"]["org_unit_term"] == "department"

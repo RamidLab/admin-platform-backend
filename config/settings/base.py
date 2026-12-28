@@ -61,6 +61,11 @@ if not JWT_SIGNING_KEY:
         )
     JWT_SIGNING_KEY = SECRET_KEY
 
+# 组织单元（部门/团队）界面默认称谓：department=部门 / team=团队。
+# 只影响界面显示文案（经 /api/config/public 下发给前端）；个人偏好（UserPreference
+# `org_unit_term`）存在时优先于该默认值。可用同名环境变量覆盖。
+ORG_UNIT_TERM = os.environ.get("ORG_UNIT_TERM", "department")
+
 CORS_ALLOW_CREDENTIALS = True  # 允许携带 Cookie
 CORS_EXPOSE_HEADERS = ["Authorization"]  # 前端可读取 Authorization 头
 

@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- 新增界面组织称谓默认配置 `settings.ORG_UNIT_TERM`（`team`=团队 / `department`=部门，模板默认 `department`，可用同名环境变量覆盖）与公共配置接口 `GET /api/config/public`（登录即可读取，返回 `org_unit_term`）；前端据此在菜单/页面/数据范围文案统一显示「部门」或「团队」，个人偏好存在时优先。补充公共配置接口测试。
+
 ## [0.2.1] - 2026-12-28
 
 ### Changed
