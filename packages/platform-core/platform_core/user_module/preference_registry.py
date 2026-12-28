@@ -52,6 +52,15 @@ _FORBIDDEN_SNAPSHOT_KEYS = frozenset({"__proto__", "constructor", "prototype"})
 
 
 @dataclass(frozen=True)
+class PreferenceProperty:
+    """严格对象偏好（type="strict_object"）的单字段约束。"""
+
+    kind: str  # bool | int
+    min: int | None = None
+    max: int | None = None
+
+
+@dataclass(frozen=True)
 class PreferenceSpec:
     """一条已注册的偏好键定义。"""
 
@@ -60,9 +69,10 @@ class PreferenceSpec:
     description: str
     group: str = "通用"
     version: int = 1
-    type: str = "json_object"  # json_object | column_layout | string_list | enum | int_enum | preferences_snapshot
+    type: str = "json_object"  # json_object | column_layout | string_list | enum | int_enum | preferences_snapshot | strict_object
     field: str = ""
     options: tuple[Any, ...] = ()
+    properties: tuple[tuple[str, PreferenceProperty], ...] = ()
     max_bytes: int = DEFAULT_MAX_BYTES
     sensitive: bool = False
     storage: str = STORAGE_ACCOUNT
@@ -157,6 +167,32 @@ def _validate_preferences_snapshot(value: dict[str, Any]) -> str | None:
     return None
 
 
+def _validate_strict_object(spec: PreferenceSpec, value: dict[str, Any]) -> str | None:
+    """严格对象：只允许 `v` 与声明的字段，逐字段校验类型与数值区间。"""
+    declared = {name for name, _ in spec.properties}
+    for key in value:
+        if key != "v" and key not in declared:
+            return f"偏好值包含未允许的字段 {key}"
+    for name, prop in spec.properties:
+        if name not in value:
+            continue
+        field_value = value[name]
+        if prop.kind == "bool":
+            if not isinstance(field_value, bool):
+                return f"{name} 必须为布尔值"
+            continue
+        if prop.kind == "int":
+            if isinstance(field_value, bool) or not isinstance(field_value, int):
+                return f"{name} 必须为整数"
+            if prop.min is not None and field_value < prop.min:
+                return f"{name} 不能小于 {prop.min}"
+            if prop.max is not None and field_value > prop.max:
+                return f"{name} 不能大于 {prop.max}"
+            continue
+        return f"{name} 的字段约束类型 {prop.kind} 不受支持"
+    return None
+
+
 def validate_preference_value(spec: PreferenceSpec, value: Any) -> str | None:
     """校验偏好值；通过返回 None，否则返回中文错误说明。"""
     if not isinstance(value, dict):
@@ -166,15 +202,21 @@ def validate_preference_value(spec: PreferenceSpec, value: Any) -> str | None:
         return f"偏好值版本不匹配（期望 v{spec.version}）"
     try:
         raw_size = len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return "偏好值不是合法 JSON"
     if raw_size > spec.max_bytes:
         return f"偏好值过大（{raw_size} > {spec.max_bytes} 字节）"
     if spec.type == "json_object":
         return None
+    if spec.type == "strict_object":
+        return _validate_strict_object(spec, value)
     if spec.type == "int_enum":
         field_value = value.get(spec.field)
-        if isinstance(field_value, bool) or not isinstance(field_value, int) or field_value not in spec.options:
+        if (
+            isinstance(field_value, bool)
+            or not isinstance(field_value, int)
+            or field_value not in spec.options
+        ):
             return f"{spec.field} 必须为 {list(spec.options)} 之一"
         return None
     if spec.type == "enum":
@@ -187,7 +229,9 @@ def validate_preference_value(spec: PreferenceSpec, value: Any) -> str | None:
             return f"{spec.field} 必须为字符串数组"
         return None
     if spec.type == "column_layout":
-        if not _is_str_list(value.get("visible")) or not _is_str_list(value.get("known"), max_items=1000):
+        if not _is_str_list(value.get("visible")) or not _is_str_list(
+            value.get("known"), max_items=1000
+        ):
             return "列设置必须包含字符串数组 visible 与 known"
         return None
     if spec.type == "preferences_snapshot":
