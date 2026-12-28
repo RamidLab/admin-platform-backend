@@ -1,5 +1,7 @@
 """用户模块测试：用户偏好（注册表/单条/批量/清空/越权隔离）与公共配置。"""
 
+import json
+
 from django.test import override_settings
 from rest_framework.test import APIClient
 
@@ -244,3 +246,261 @@ class TestPublicConfig(ApiTestCase):
         resp = self.client.get("/api/config/public")
         assert resp.status_code == 200
         assert resp.data["data"]["org_unit_term"] == "department"
+
+
+class TestPreferencesSnapshot(ApiTestCase):
+    """ui.vben.preferences：Vben 界面外壳偏好差异快照（校验/大小/迁移兼容）。"""
+
+    KEY = "ui.vben.preferences"
+
+    def setUp(self):
+        self.user = UserFactory()
+        self.client = self.auth_client(self.user)
+
+    @staticmethod
+    def _full_snapshot() -> dict:
+        """覆盖全部 13 个偏好组、尽量填满字段的真实形态快照。"""
+        return {
+            "v": 1,
+            "values": {
+                "app": {
+                    "colorGrayMode": True,
+                    "colorWeakMode": False,
+                    "compact": True,
+                    "contentCompact": "compact",
+                    "contentCompactWidth": 1000,
+                    "watermark": True,
+                    "watermarkContent": "内部资料" * 50,
+                    "locale": "en-US",
+                    "timezone": "Asia/Tokyo",
+                    "layout": "sidebar-mixed-nav",
+                    "authPageLayout": "panel-center",
+                    "dynamicTitle": False,
+                },
+                "breadcrumb": {
+                    "enable": False,
+                    "hideOnlyOne": True,
+                    "showHome": True,
+                    "showIcon": False,
+                    "styleType": "background",
+                },
+                "copyright": {
+                    "companyName": "示例公司",
+                    "companySiteLink": "https://example.com",
+                    "date": "2026",
+                    "enable": False,
+                    "icp": "示例备案号",
+                    "icpLink": "https://beian.example.com",
+                    "settingShow": False,
+                },
+                "footer": {"enable": True, "fixed": True, "height": 40},
+                "header": {"enable": False, "height": 60, "hidden": True, "menuAlign": "center", "mode": "static"},
+                "logo": {"enable": False, "fit": "cover", "source": "/xl.svg", "showText": False, "logoMode": "title"},
+                "navigation": {"accordion": False, "split": False, "styleType": "plain"},
+                "shortcutKeys": {
+                    "enable": False,
+                    "globalEscape": True,
+                    "globalLockScreen": False,
+                    "globalLogout": False,
+                    "globalPreferences": False,
+                    "globalSearch": False,
+                },
+                "sidebar": {
+                    "autoActivateChild": True,
+                    "collapsed": True,
+                    "collapsedButton": False,
+                    "collapsedShowTitle": True,
+                    "collapseWidth": 72,
+                    "draggable": False,
+                    "enable": False,
+                    "expandOnHover": False,
+                    "extraCollapse": True,
+                    "extraCollapsedWidth": 72,
+                    "fixedButton": False,
+                    "hidden": True,
+                    "mixedWidth": 96,
+                    "width": 260,
+                },
+                "tabbar": {
+                    "draggable": False,
+                    "enable": False,
+                    "height": 44,
+                    "keepAlive": False,
+                    "maxCount": 10,
+                    "middleClickToClose": True,
+                    "persist": False,
+                    "showIcon": False,
+                    "showMaximize": False,
+                    "showMore": False,
+                    "showRefresh": False,
+                    "styleType": "plain",
+                    "visitHistory": False,
+                    "wheelable": False,
+                },
+                "theme": {
+                    "builtinType": "violet",
+                    "colorDestructive": "hsl(1 1% 1%)",
+                    "colorPrimary": "hsl(2 2% 2%)",
+                    "colorSuccess": "hsl(3 3% 3%)",
+                    "colorWarning": "hsl(4 4% 4%)",
+                    "mode": "light",
+                    "radius": "0.75",
+                    "fontSize": 18,
+                    "semiDarkHeader": True,
+                    "semiDarkSidebar": True,
+                    "semiDarkSidebarSub": True,
+                },
+                "transition": {"enable": False, "loading": False, "name": "fade", "progress": False},
+                "widget": {
+                    "fullscreen": False,
+                    "fullscreenButtonPosition": "none",
+                    "globalSearch": False,
+                    "globalSearchButtonPosition": "none",
+                    "languageToggle": False,
+                    "languageToggleButtonPosition": "none",
+                    "lockScreen": False,
+                    "lockScreenButtonPosition": "none",
+                    "logoutButtonPosition": "none",
+                    "notification": False,
+                    "notificationButtonPosition": "none",
+                    "refresh": False,
+                    "refreshButtonPosition": "none",
+                    "sidebarToggle": False,
+                    "themeToggle": False,
+                    "themeToggleButtonPosition": "none",
+                    "timezone": False,
+                    "timezoneButtonPosition": "none",
+                    "order": [
+                        "logoutBtn",
+                        "lockScreenBtn",
+                        "notification",
+                        "refresh",
+                        "fullscreen",
+                        "timezone",
+                        "languageToggle",
+                        "themeToggle",
+                        "preferences",
+                        "globalSearch",
+                    ],
+                },
+            },
+        }
+
+    def test_registry_exposes_shell_preferences_spec(self):
+        resp = self.client.get("/api/user/preferences/registry")
+        assert resp.status_code == 200
+        rows = {row["key"]: row for row in resp.data["data"]}
+        assert self.KEY in rows
+        spec = rows[self.KEY]
+        assert spec["default"] == {"v": 1, "values": {}}
+        assert spec["group"] == "界面"
+        assert spec["type"] == "preferences_snapshot"
+        assert spec["max_bytes"] == 16384
+        assert spec["version"] == 1
+        assert spec["storage"] == "account"
+        assert spec["sensitive"] is False
+
+    def test_save_full_snapshot_and_read_back(self):
+        snapshot = self._full_snapshot()
+        raw = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+        # 全量选项快照必须远小于 16KB 上限，留出后续字段扩展余量
+        assert len(raw.encode("utf-8")) < 16384
+        resp = self.client.post("/api/user/preferences", {"key": self.KEY, "value": snapshot}, format="json")
+        assert resp.status_code == 200, resp.data
+        got = self.client.get("/api/user/preferences", {"key": self.KEY})
+        assert got.status_code == 200
+        assert got.data["data"]["value"] == snapshot
+        assert got.data["data"]["value"]["values"]["theme"]["mode"] == "light"
+
+    def test_batch_save_snapshot_and_clear(self):
+        snapshot = {"v": 1, "values": {"theme": {"mode": "light"}}, "custom": {"demoFlag": True}}
+        resp = self.client.put(
+            "/api/user/preferences/batch",
+            {"items": [{"key": self.KEY, "value": snapshot}]},
+            format="json",
+        )
+        assert resp.status_code == 200
+        assert [row["key"] for row in resp.data["data"]["saved"]] == [self.KEY]
+        cleared = self.client.delete(f"/api/user/preferences?key={self.KEY}")
+        assert cleared.status_code == 200
+        assert UserPreference.objects.filter(user=self.user, pref_key=self.KEY).count() == 0
+
+    def test_rejects_unknown_group(self):
+        resp = self.client.post(
+            "/api/user/preferences",
+            {"key": self.KEY, "value": {"v": 1, "values": {"evil": {"x": 1}}}},
+            format="json",
+        )
+        assert resp.status_code == 422
+        assert resp.data["code"] == -410006
+        assert "未允许的偏好组" in resp.data["message"]
+
+    def test_rejects_unknown_top_level_key(self):
+        resp = self.client.post(
+            "/api/user/preferences",
+            {"key": self.KEY, "value": {"v": 1, "values": {}, "extra": 1}},
+            format="json",
+        )
+        assert resp.status_code == 422
+        assert resp.data["code"] == -410006
+
+    def test_rejects_missing_or_non_object_values(self):
+        for value in ({"v": 1}, {"v": 1, "values": []}, {"v": 1, "values": "x"}):
+            resp = self.client.post("/api/user/preferences", {"key": self.KEY, "value": value}, format="json")
+            assert resp.status_code == 422, value
+            assert resp.data["code"] == -410006
+
+    def test_rejects_group_not_object_and_nested_dict_fields(self):
+        cases = [
+            {"v": 1, "values": {"theme": "light"}},
+            {"v": 1, "values": {"theme": {"mode": {"nested": "x"}}}},
+            {"v": 1, "values": {"theme": {"mode": "light", "__proto__": "x"}}},
+        ]
+        for value in cases:
+            resp = self.client.post("/api/user/preferences", {"key": self.KEY, "value": value}, format="json")
+            assert resp.status_code == 422, value
+            assert resp.data["code"] == -410006
+
+    def test_rejects_bad_list_and_oversized_string(self):
+        cases = [
+            {"v": 1, "values": {"widget": {"order": [{"bad": 1}]}}},
+            {"v": 1, "values": {"widget": {"order": ["x"] * 101}}},
+            {"v": 1, "values": {"app": {"watermarkContent": "x" * 201}}},
+            {"v": 1, "values": {"theme": {"mode": "light"}}, "custom": []},
+            {"v": 1, "values": {"theme": {"mode": "light"}}, "custom": {"x": {"nested": 1, "deep": {"n": 1}}}},
+        ]
+        for value in cases:
+            resp = self.client.post("/api/user/preferences", {"key": self.KEY, "value": value}, format="json")
+            assert resp.status_code == 422, value
+            assert resp.data["code"] == -410006
+
+    def test_rejects_over_size_bytes(self):
+        big_group = {f"field{i}": "x" * 200 for i in range(120)}
+        resp = self.client.post(
+            "/api/user/preferences",
+            {"key": self.KEY, "value": {"v": 1, "values": {"theme": big_group}}},
+            format="json",
+        )
+        assert resp.status_code == 422
+        assert resp.data["code"] == -410006
+        assert "过大" in resp.data["message"]
+
+    def test_rejects_version_mismatch(self):
+        resp = self.client.post(
+            "/api/user/preferences",
+            {"key": self.KEY, "value": {"v": 2, "values": {"theme": {"mode": "light"}}}},
+            format="json",
+        )
+        assert resp.status_code == 422
+        assert resp.data["code"] == -410006
+
+    def test_empty_values_accepted_and_isolated_per_user(self):
+        resp = self.client.post(
+            "/api/user/preferences",
+            {"key": self.KEY, "value": {"v": 1, "values": {}}},
+            format="json",
+        )
+        assert resp.status_code == 200
+        other = self.auth_client(UserFactory())
+        assert other.get("/api/user/preferences", {"key": self.KEY}).status_code == 404
+        assert other.get("/api/user/preferences").data["data"] == []

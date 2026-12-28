@@ -7,6 +7,7 @@
 
 ## [Unreleased]
 
+- **Vben 界面外壳偏好上云（个人偏好 2.0 / P1）**：偏好注册表新增内置键 `ui.vben.preferences`（类型 `preferences_snapshot`，group 界面，16KB，version 1），校验仅存相对默认值的差异快照：顶层仅 `v/values/custom`、values 仅允许 Vben 13 个偏好组、字段仅基础类型/基础类型数组、禁止 `__proto__` 等非法键、深度 ≤ 4、字符串 ≤ 200；`test_preferences.py` 增至 37 条（含全量选项快照体积/非法组/超限/版本/越权隔离）。
 - **用户偏好基础设施（一期）**：`platform_core/user_module/preference_registry.py` 偏好键注册表（白名单、默认值、结构版本 `version`、大小上限、`sensitive`/`storage` 标记；内置 `table.page_size`、`table.density`、`org_unit_term`；业务仓经 `USER_PREFERENCE_EXTRA_MODULE` 追加，模板示例键 `table.demo_product.columns`）；`UserPreferenceView` 增加注册表校验、`updated_at` 与无 `key` 时清空全部；新增 `PUT /api/user/preferences/batch`（整批校验、按 key upsert、`base_updated_at` 乐观锁冲突返回最新值）与 `GET /api/user/preferences/registry`；错误码 `USER_PREFERENCE_KEY_INVALID` / `USER_PREFERENCE_VALUE_INVALID`；`test_preferences.py` 扩到 26 条。
 
 ### Added

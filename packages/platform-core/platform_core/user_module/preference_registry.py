@@ -26,6 +26,30 @@ STORAGE_LOCAL = "local"
 _LIST_MAX_ITEMS = 500
 _LIST_ITEM_MAX_LEN = 120
 
+# Vben 界面外壳偏好差异快照（ui.vben.preferences）校验约束
+PREFERENCES_SNAPSHOT_ALLOWED_GROUPS = frozenset(
+    {
+        "app",
+        "breadcrumb",
+        "copyright",
+        "footer",
+        "header",
+        "logo",
+        "navigation",
+        "shortcutKeys",
+        "sidebar",
+        "tabbar",
+        "theme",
+        "transition",
+        "widget",
+    }
+)
+PREFERENCES_SNAPSHOT_MAX_DEPTH = 4
+PREFERENCES_SNAPSHOT_MAX_STRING = 200
+PREFERENCES_SNAPSHOT_MAX_LIST = 100
+PREFERENCES_SNAPSHOT_MAX_KEYS_PER_GROUP = 80
+_FORBIDDEN_SNAPSHOT_KEYS = frozenset({"__proto__", "constructor", "prototype"})
+
 
 @dataclass(frozen=True)
 class PreferenceSpec:
@@ -36,7 +60,7 @@ class PreferenceSpec:
     description: str
     group: str = "通用"
     version: int = 1
-    type: str = "json_object"  # json_object | column_layout | string_list | enum | int_enum
+    type: str = "json_object"  # json_object | column_layout | string_list | enum | int_enum | preferences_snapshot
     field: str = ""
     options: tuple[Any, ...] = ()
     max_bytes: int = DEFAULT_MAX_BYTES
@@ -48,6 +72,89 @@ def _is_str_list(value: Any, *, max_items: int = _LIST_MAX_ITEMS) -> bool:
     if not isinstance(value, list) or len(value) > max_items:
         return False
     return all(isinstance(item, str) and 0 < len(item) <= _LIST_ITEM_MAX_LEN for item in value)
+
+
+def _validate_snapshot_node(node: Any, depth: int, *, path: str) -> str | None:
+    """递归校验快照节点：只允许基础类型与基础类型数组，限制层级/长度。"""
+    if depth > PREFERENCES_SNAPSHOT_MAX_DEPTH:
+        return f"{path} 嵌套层级超过 {PREFERENCES_SNAPSHOT_MAX_DEPTH} 层"
+    if isinstance(node, dict):
+        if len(node) > PREFERENCES_SNAPSHOT_MAX_KEYS_PER_GROUP:
+            return f"{path} 字段数超过 {PREFERENCES_SNAPSHOT_MAX_KEYS_PER_GROUP}"
+        for key, value in node.items():
+            if not isinstance(key, str) or not key or len(key) > 80:
+                return f"{path} 的键名不合法"
+            if key in _FORBIDDEN_SNAPSHOT_KEYS:
+                return f"{path} 含非法键 {key}"
+            error = _validate_snapshot_node(value, depth + 1, path=f"{path}.{key}")
+            if error:
+                return error
+        return None
+    if isinstance(node, list):
+        if len(node) > PREFERENCES_SNAPSHOT_MAX_LIST:
+            return f"{path} 数组长度超过 {PREFERENCES_SNAPSHOT_MAX_LIST}"
+        for item in node:
+            if isinstance(item, (dict, list)) or item is None:
+                return f"{path} 数组仅支持基础类型元素"
+            if isinstance(item, str) and len(item) > PREFERENCES_SNAPSHOT_MAX_STRING:
+                return f"{path} 字符串长度超过 {PREFERENCES_SNAPSHOT_MAX_STRING}"
+            if not isinstance(item, (bool, int, float, str)):
+                return f"{path} 数组元素类型不支持"
+        return None
+    if isinstance(node, str):
+        if len(node) > PREFERENCES_SNAPSHOT_MAX_STRING:
+            return f"{path} 字符串长度超过 {PREFERENCES_SNAPSHOT_MAX_STRING}"
+        return None
+    if isinstance(node, (bool, int, float)):
+        return None
+    return f"{path} 类型不支持"
+
+
+def _validate_preferences_snapshot(value: dict[str, Any]) -> str | None:
+    """校验 Vben 界面外壳偏好差异快照：v/values/custom，values 仅含允许的偏好组。"""
+    allowed_top = {"v", "values", "custom"}
+    for key in value:
+        if key not in allowed_top:
+            return f"偏好快照包含未允许的键 {key}"
+    values = value.get("values")
+    if values is None:
+        return "偏好快照缺少 values"
+    if not isinstance(values, dict):
+        return "values 必须为 JSON 对象"
+    for group, group_value in values.items():
+        if group not in PREFERENCES_SNAPSHOT_ALLOWED_GROUPS:
+            return f"values 含未允许的偏好组 {group}"
+        if not isinstance(group_value, dict):
+            return f"values.{group} 必须为 JSON 对象"
+        if len(group_value) > PREFERENCES_SNAPSHOT_MAX_KEYS_PER_GROUP:
+            return f"values.{group} 字段数超过 {PREFERENCES_SNAPSHOT_MAX_KEYS_PER_GROUP}"
+        for field, field_value in group_value.items():
+            if not isinstance(field, str) or not field or len(field) > 80:
+                return f"values.{group} 的键名不合法"
+            if field in _FORBIDDEN_SNAPSHOT_KEYS:
+                return f"values.{group} 含非法键 {field}"
+            if isinstance(field_value, dict):
+                return f"values.{group}.{field} 仅支持基础类型或基础类型数组"
+            error = _validate_snapshot_node(field_value, 3, path=f"values.{group}.{field}")
+            if error:
+                return error
+    if "custom" in value:
+        custom = value["custom"]
+        if not isinstance(custom, dict):
+            return "custom 必须为 JSON 对象"
+        if len(custom) > PREFERENCES_SNAPSHOT_MAX_KEYS_PER_GROUP:
+            return f"custom 字段数超过 {PREFERENCES_SNAPSHOT_MAX_KEYS_PER_GROUP}"
+        for custom_key, custom_value in custom.items():
+            if not isinstance(custom_key, str) or not custom_key or len(custom_key) > 80:
+                return "custom 的键名不合法"
+            if custom_key in _FORBIDDEN_SNAPSHOT_KEYS:
+                return f"custom 含非法键 {custom_key}"
+            if isinstance(custom_value, (dict, list)) or custom_value is None:
+                return f"custom.{custom_key} 仅支持基础类型"
+            error = _validate_snapshot_node(custom_value, 2, path=f"custom.{custom_key}")
+            if error:
+                return error
+    return None
 
 
 def validate_preference_value(spec: PreferenceSpec, value: Any) -> str | None:
@@ -83,6 +190,8 @@ def validate_preference_value(spec: PreferenceSpec, value: Any) -> str | None:
         if not _is_str_list(value.get("visible")) or not _is_str_list(value.get("known"), max_items=1000):
             return "列设置必须包含字符串数组 visible 与 known"
         return None
+    if spec.type == "preferences_snapshot":
+        return _validate_preferences_snapshot(value)
     return f"未知的偏好类型 {spec.type}"
 
 
@@ -116,6 +225,14 @@ _BUILTIN_SPECS: tuple[PreferenceSpec, ...] = (
         field="value",
         options=("department", "team"),
         max_bytes=256,
+    ),
+    PreferenceSpec(
+        key="ui.vben.preferences",
+        default={"v": 1, "values": {}},
+        description="界面外观与布局（主题 / 布局 / 侧栏 / 页签栏 / 快捷键等，仅存差异快照）",
+        group="界面",
+        type="preferences_snapshot",
+        max_bytes=16384,
     ),
 )
 
