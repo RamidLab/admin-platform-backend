@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+- **用户偏好基础设施（一期）**：`platform_core/user_module/preference_registry.py` 偏好键注册表（白名单、默认值、结构版本 `version`、大小上限、`sensitive`/`storage` 标记；内置 `table.page_size`、`table.density`、`org_unit_term`；业务仓经 `USER_PREFERENCE_EXTRA_MODULE` 追加，模板示例键 `table.demo_product.columns`）；`UserPreferenceView` 增加注册表校验、`updated_at` 与无 `key` 时清空全部；新增 `PUT /api/user/preferences/batch`（整批校验、按 key upsert、`base_updated_at` 乐观锁冲突返回最新值）与 `GET /api/user/preferences/registry`；错误码 `USER_PREFERENCE_KEY_INVALID` / `USER_PREFERENCE_VALUE_INVALID`；`test_preferences.py` 扩到 26 条。
+
 ### Added
 
 - 新增界面组织称谓默认配置 `settings.ORG_UNIT_TERM`（`team`=团队 / `department`=部门，模板默认 `department`，可用同名环境变量覆盖）与公共配置接口 `GET /api/config/public`（登录即可读取，返回 `org_unit_term`）；前端据此在菜单/页面/数据范围文案统一显示「部门」或「团队」，个人偏好存在时优先。补充公共配置接口测试。
