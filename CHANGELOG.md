@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-29
+
 ### Added
 
 - **个人资料接口补充租户字段（通用能力）**：`UserService.build_user_profile` 返回 `tenantName`、`tenantCode`（与 `tenantId`/`isPlatformTenant` 同源）；`UserBaseViewMixin.queryset` 增加 `select_related("info__tenant")`；`test_profile.py` 新增租户字段单测 2 条（共 6 条）。
@@ -197,7 +199,8 @@
   移除代码从未读取的占位项；`README.md` 的环境变量表按 `os.environ` 实读清单重写
   （包括"环境变量不会被自动加载，需 `uv run --env-file` 或部署侧 env 注入"这一事实）。
 
-[unreleased]: https://github.com/RamidLab/admin-platform-backend/compare/v0.3.0...HEAD
+[unreleased]: https://github.com/RamidLab/admin-platform-backend/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/RamidLab/admin-platform-backend/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/RamidLab/admin-platform-backend/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/RamidLab/admin-platform-backend/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/RamidLab/admin-platform-backend/compare/v0.1.2...v0.2.0
