@@ -107,7 +107,7 @@ class UserService:
             "department": department,
             # 多租户：前端据此决定内部菜单与范围选项是否下发；租户 0 即平台方
             "tenantId": tenant_id,
-            # 租户名称/编码：前端 Logo 与头像弹窗的租户标识直接取这里
+            # 租户名称/编码：供前端展示当前账号所属租户
             "tenantName": getattr(tenant, "name", "") or "",
             "tenantCode": getattr(tenant, "code", "") or "",
             "isPlatformTenant": tenant_id == 0,

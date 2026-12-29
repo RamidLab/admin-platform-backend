@@ -42,7 +42,7 @@ class TestUserProfile(ApiTestCase):
 
 
 class TestProfileTenantFields(ApiTestCase):
-    """个人资料携带租户名称/编码：前端左上角 Logo 与头像弹窗租户标识的数据来源。"""
+    """个人资料携带租户名称/编码：供前端展示当前账号所属租户。"""
 
     def test_external_tenant_fields(self):
         from platform_core.tenant_module.models import Tenant

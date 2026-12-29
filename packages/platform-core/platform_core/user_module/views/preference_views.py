@@ -47,7 +47,9 @@ def _check_cloud_preference(key: str, value):
 
 def _capacity_ok(user, incoming_keys: set[str]) -> bool:
     existing = set(
-        UserPreference.objects.filter(user=user, pref_key__in=incoming_keys).values_list("pref_key", flat=True)
+        UserPreference.objects.filter(user=user, pref_key__in=incoming_keys).values_list(
+            "pref_key", flat=True
+        )
     )
     new_count = len(incoming_keys - existing)
     if new_count == 0:
@@ -86,7 +88,10 @@ class UserPreferenceView(UserBaseViewMixin, APIView):
         if raw is not None:  # 带 key → 单条
             key = self._clean_key(raw)
             if not key:
-                return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg=f"key 不能为空且长度不超过 {MAX_KEY_LENGTH}")
+                return resp(
+                    code=Errcode.CLIENT_INVALID_PARAMS,
+                    msg=f"key 不能为空且长度不超过 {MAX_KEY_LENGTH}",
+                )
             pref = UserPreference.objects.filter(user=request.user, pref_key=key).first()
             if pref is None:
                 return resp(code=Errcode.USER_PREFERENCE_NOT_FOUND, msg=f"偏好 {key} 不存在")
@@ -108,7 +113,9 @@ class UserPreferenceView(UserBaseViewMixin, APIView):
         if not key:
             if body.get("key") in (None, ""):
                 return resp(code=Errcode.CLIENT_MISSING_PARAMS, msg="缺少 key")
-            return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg=f"key 长度不能超过 {MAX_KEY_LENGTH}")
+            return resp(
+                code=Errcode.CLIENT_INVALID_PARAMS, msg=f"key 长度不能超过 {MAX_KEY_LENGTH}"
+            )
         if "value" not in body:
             return resp(code=Errcode.CLIENT_MISSING_PARAMS, msg="缺少 value")
         value = body["value"]
@@ -118,7 +125,10 @@ class UserPreferenceView(UserBaseViewMixin, APIView):
         if code is not None:
             return resp(code=code, msg=msg)
         if not _capacity_ok(request.user, {key}):
-            return resp(code=Errcode.USER_PREFERENCE_VALUE_INVALID, msg=f"偏好数量已达上限（{MAX_KEYS_PER_USER} 项）")
+            return resp(
+                code=Errcode.USER_PREFERENCE_VALUE_INVALID,
+                msg=f"偏好数量已达上限（{MAX_KEYS_PER_USER} 项）",
+            )
         pref, _ = UserPreference.objects.update_or_create(
             user=request.user, pref_key=key, defaults={"pref_value": value}
         )
@@ -133,7 +143,9 @@ class UserPreferenceView(UserBaseViewMixin, APIView):
             return resp(data={"deleted": deleted}, code=Errcode.SUCCESS, msg="已清空用户偏好")
         key = self._clean_key(raw)
         if not key:
-            return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg=f"key 不能为空且长度不超过 {MAX_KEY_LENGTH}")
+            return resp(
+                code=Errcode.CLIENT_INVALID_PARAMS, msg=f"key 不能为空且长度不超过 {MAX_KEY_LENGTH}"
+            )
         deleted, _ = UserPreference.objects.filter(user=request.user, pref_key=key).delete()
         if not deleted:
             return resp(code=Errcode.USER_PREFERENCE_NOT_FOUND, msg=f"偏好 {key} 不存在")
@@ -163,7 +175,9 @@ class UserPreferenceBatchView(UserBaseViewMixin, APIView):
         if not isinstance(items, list) or len(items) == 0:
             return resp(code=Errcode.CLIENT_MISSING_PARAMS, msg="items 不能为空")
         if len(items) > MAX_BATCH_ITEMS:
-            return resp(code=Errcode.CLIENT_INVALID_PARAMS, msg=f"单次最多保存 {MAX_BATCH_ITEMS} 项偏好")
+            return resp(
+                code=Errcode.CLIENT_INVALID_PARAMS, msg=f"单次最多保存 {MAX_BATCH_ITEMS} 项偏好"
+            )
 
         merged: dict[str, tuple[object, object]] = {}
         for item in items:
@@ -189,23 +203,39 @@ class UserPreferenceBatchView(UserBaseViewMixin, APIView):
             merged[key] = (value, base)
 
         if not _capacity_ok(request.user, set(merged)):
-            return resp(code=Errcode.USER_PREFERENCE_VALUE_INVALID, msg=f"偏好数量已达上限（{MAX_KEYS_PER_USER} 项）")
+            return resp(
+                code=Errcode.USER_PREFERENCE_VALUE_INVALID,
+                msg=f"偏好数量已达上限（{MAX_KEYS_PER_USER} 项）",
+            )
 
         saved: list[dict] = []
         conflicts: list[dict] = []
         with transaction.atomic():
             for key, (value, base) in merged.items():
-                row = UserPreference.objects.select_for_update().filter(user=request.user, pref_key=key).first()
-                if row is not None and base is not None and row.updated_at and row.updated_at > base:
+                row = (
+                    UserPreference.objects.select_for_update()
+                    .filter(user=request.user, pref_key=key)
+                    .first()
+                )
+                if (
+                    row is not None
+                    and base is not None
+                    and row.updated_at
+                    and row.updated_at > base
+                ):
                     conflicts.append(_pref_payload(row))
                     continue
                 if row is None:
-                    row = UserPreference.objects.create(user=request.user, pref_key=key, pref_value=value)
+                    row = UserPreference.objects.create(
+                        user=request.user, pref_key=key, pref_value=value
+                    )
                 else:
                     row.pref_value = value
                     row.save()
                 saved.append(_pref_payload(row))
-        return resp(data={"saved": saved, "conflicts": conflicts}, code=Errcode.SUCCESS, msg="保存成功")
+        return resp(
+            data={"saved": saved, "conflicts": conflicts}, code=Errcode.SUCCESS, msg="保存成功"
+        )
 
 
 class UserPreferenceRegistryView(UserBaseViewMixin, APIView):
@@ -229,7 +259,7 @@ class PublicConfigView(APIView):
     """公共配置（登录即可）：前端读取界面默认口径。
 
     目前只暴露组织单元默认称谓（Django settings.ORG_UNIT_TERM：team=团队 / department=部门），
-    作为个人偏好未设置时的默认值；平台默认团队、模板默认部门在各自 settings 中配置。
+    作为个人偏好未设置时的默认值；模板默认 department，可由项目 settings 覆写。
     """
 
     module_code = None
@@ -251,7 +281,11 @@ class PublicConfigView(APIView):
         from django.conf import settings
 
         return resp(
-            data={"org_unit_term": self._normalize_term(getattr(settings, "ORG_UNIT_TERM", "department"))},
+            data={
+                "org_unit_term": self._normalize_term(
+                    getattr(settings, "ORG_UNIT_TERM", "department")
+                )
+            },
             code=Errcode.SUCCESS,
             msg="获取成功",
         )

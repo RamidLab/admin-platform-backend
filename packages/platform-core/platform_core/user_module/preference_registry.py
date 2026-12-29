@@ -1,7 +1,7 @@
 """用户偏好键注册表：白名单、默认值、结构与大小校验。
 
 - 偏好键格式 `<域>.<模块或页面>.<项>`（历史键 `org_unit_term` 保留原名）。
-- 内置通用项：`table.page_size` / `table.density` / `org_unit_term`；业务仓通过
+- 内置通用项：`table.page_size` / `table.density` / `org_unit_term`；业务项目通过
   Django settings.USER_PREFERENCE_EXTRA_MODULE 指向的模块（暴露 `EXTRA_SPECS`）注册
   业务键，platform-core 保持中性。
 - `storage="local"` 的键（如敏感筛选条件）禁止写云端，接口层直接拒绝；

@@ -241,6 +241,7 @@ docker `env_file` / systemd `EnvironmentFile` 提供。
 | `MEDIA_URL` / `MEDIA_ROOT` | 生产媒体路径 | 空 | `production.py` |
 | `PBKDF2_ITERATIONS` | 降低登录哈希开销的迭代次数（慢 CPU 环境） | `100000` | `packages/platform-core/platform_core/core/hashers.py` |
 | `PERM_SYNC` | 置 `1` 时启动后台线程自动补种权限（默认关，权限由 `init_system` 写） | — | `packages/platform-core/platform_core/core/apps.py` |
+| `ORG_UNIT_TERM` | 界面组织单元默认称谓：`department`（部门）/ `team`（团队）；只影响前端显示文案，个人偏好可覆盖 | `department` | `config/settings/base.py` |
 | `DJANGO_SETTINGS_MODULE` | 由 `manage.py` / `config/*` 设默认值，一般无需覆盖 | `config.settings`（wsgi/asgi 为 `config.settings.production`） | `manage.py`, `config/` |
 
 `config/.config.json5` 各段（全部可选，模板见 `config/.config.example.json5`）：

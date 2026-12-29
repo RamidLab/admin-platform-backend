@@ -66,7 +66,7 @@ if not JWT_SIGNING_KEY:
 # `org_unit_term`）存在时优先于该默认值。可用同名环境变量覆盖。
 ORG_UNIT_TERM = os.environ.get("ORG_UNIT_TERM", "department")
 
-# 业务仓通过该模块（暴露 EXTRA_SPECS）向偏好注册表追加业务键；为空则只用 platform-core 内置通用键。
+# 业务项目通过该模块（暴露 EXTRA_SPECS）向偏好注册表追加业务键；为空则只用 platform-core 内置通用键。
 USER_PREFERENCE_EXTRA_MODULE = "config.preference_specs"
 
 CORS_ALLOW_CREDENTIALS = True  # 允许携带 Cookie
