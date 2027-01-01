@@ -1,0 +1,14 @@
+{
+  "baseUrl": "http://127.0.0.1:5666",
+  "apiUrl": "http://127.0.0.1:8000",
+  "frontendDir": "<前端工程目录，可留空自动发现>",
+  "outDir": "_tmp_ui/pw",
+  "viewport": { "width": 1700, "height": 1050 },
+  "locale": "zh-CN",
+  "login": {
+    "mode": "auto",
+    "username": "<本地测试账号>",
+    "password": "<本地测试密码>",
+    "tenantCode": ""
+  }
+}

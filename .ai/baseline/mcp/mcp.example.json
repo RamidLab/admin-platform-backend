@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "docs-search": {
+      "command": "python",
+      "args": [".ai/baseline/mcp/docs-search/server.py"]
+    },
+    "db-readonly": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--with",
+        "psycopg[binary]",
+        "python",
+        ".ai/baseline/mcp/db-readonly/server.py"
+      ],
+      "env": {
+        "DEV_DB_DSN": "${DEV_DB_DSN}"
+      }
+    }
+  }
+}

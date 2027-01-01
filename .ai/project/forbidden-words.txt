@@ -1,0 +1,9 @@
+# 项目/团队专属词：不得出现在 .ai/baseline/ 中（check_assets.py 读取）
+# 以下为示范词：请按本项目实际情况替换为需要防泄漏的词（项目名、品牌、内部域名、私有包前缀等）
+example-project
+ExampleProject
+@example-scope
+example-internal-
+example-org
+示例项目
+internal.example.com
