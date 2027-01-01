@@ -181,13 +181,20 @@ manage.py · pyproject.toml · Dockerfile · .env.example
 `service_admin`、库名 `dev_service_admin` / `service_admin`、API 标题 `Service Backend API`、
 日志名 `service.request` / `service.audit`、compose 项目名 `service-platform`。
 
-本仓库**尚未内置改名脚本**（同族的 `mcp-service-template/scripts/rename_project.py` 有），
-当前按上面的清单逐处手工替换即可：`pyproject.toml`（`name`，并同步 `config/settings/base.py`、
-`utils/mcp_client.py` 里的 `importlib.metadata.version("service-backend")` 查询名）、
-`config/settings/base.py` 的 `KEY_PREFIX`、`config/celery.py`、`config/{wsgi,asgi}.py` 的
-项目名注释、`config/settings/{development,production}.py` 的默认库名、`docker/compose*.yml` 的
-`container_name`、`scripts/deploy/deploy.sh` 的标题。改名后跑一次
-`uv sync` 重建锁文件与元数据，再跑测试确认。
+改名由内置脚本一次完成（默认只预览，确认后加 `--write`）：
+
+```bash
+uv run python scripts/rename_project.py my_app \
+    --project my-platform --display "My Platform" --write
+uv sync                                  # 重建锁文件与元数据
+uv run python manage.py test apps        # 确认没改坏
+```
+
+脚本只替换字符串、不改目录名（`apps` / `config` / `utils` 保持稳定）；`uv.lock` 不参与替换，
+改完由 `uv sync` 重新生成。替换范围覆盖 `pyproject.toml` 的 `name`、`config/settings/base.py`
+的 `KEY_PREFIX` 与 `utils/mcp_client.py` 的版本查询名、`config/celery.py`、`config/{wsgi,asgi}.py`
+注释、`config/settings/{development,production}.py` 的默认库名、`docker/compose*.yml` 的
+`container_name` 与 `scripts/deploy/deploy.sh` 标题；仍建议改完用全局搜索复查残留占位名。
 
 ## Commands
 

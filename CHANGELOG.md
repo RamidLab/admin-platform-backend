@@ -10,6 +10,7 @@
 ### Changed
 
 - **AI 协作资产迁移至模板总仓**：移除本仓内置的 `.ai/`、`CLAUDE.md`、`.cursor/`、`.claude/`、`.workbuddy/skills/` 与适配生成的 `.github` 协作模板；通用基线与模板族项目层统一在模板总仓 `admin-platform-template` 根 `.ai/` 维护，`AGENTS.md` 的 AI 协作入口改为指向总仓读取协议与基线路径。
+- **文档修正**：`README.md` 的「Rename the project」改为使用内置 `scripts/rename_project.py`（默认预览，确认后 `--write`；改完 `uv sync` 并跑测试），移除过时的「尚未内置改名脚本」说明。
 
 ## [0.3.1] - 2026-12-29
 
