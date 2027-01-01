@@ -178,7 +178,3 @@ dependency/
 .init_done
 static
 /docker/*data/
-
-# AI 协作资产个人本地层与生成索引（不入库）
-/.ai/local/
-/.ai/index/

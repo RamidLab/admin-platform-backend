@@ -2,12 +2,9 @@
 
 ## AI 协作入口
 
-**读取协议**：任务开始时按以下读取顺序加载——本文件（入口与约定）→ `.ai/project/`（模板项目层）→ `.ai/baseline/`（通用基线，按任务路由取规则与技能）→ `.ai/local/preferences.md`（个人本地偏好，若存在）。优先级：安全红线与硬门禁 > 项目层 > 通用基线 > 个人偏好；个人偏好只能改变个人习惯，不得放宽硬约束与验证门禁。首次接触（`.ai/local/preferences.md` 不存在或为空）时，先按 `.ai/baseline/skills/ai-init/SKILL.md` 的轻量流程初始化。对话变长、出现上下文压缩摘要或接手未完成任务时，先读 `.ai/local/current-task.md`，并可运行 `python .ai/baseline/scripts/context_brief.py` 重建约束与偏好锚点。规则详见 `.ai/baseline/rules/ai-collaboration.md`。
+本仓库是模板族 `admin-platform-template` 的子模板，不内置 `.ai/` 协作资产；通用基线与模板族项目层统一在模板总仓根目录 `.ai/` 维护。以下路径相对模板总仓根（本仓库的上级目录）：读取顺序为总仓 `AGENTS.md`（入口与约定）→ `.ai/project/`（项目层）→ `.ai/baseline/`（通用基线，按任务路由取规则与技能）→ `.ai/local/preferences.md`（个人本地偏好，若存在）；优先级：安全红线与硬门禁 > 项目层 > 通用基线 > 个人偏好；个人偏好只能改变个人习惯，不得放宽硬约束与验证门禁。首次接触（`.ai/local/preferences.md` 不存在或为空）时按 `.ai/baseline/skills/ai-init/SKILL.md` 初始化；对话变长、上下文压缩或续接任务时先读 `.ai/local/current-task.md`，并可运行 `python .ai/baseline/scripts/context_brief.py` 重建锚点。规则详见 `.ai/baseline/rules/ai-collaboration.md`。
 
-- 规则：`.ai/baseline/rules/`（14 篇，索引 `.ai/baseline/rules/README.md`）；技能：`.ai/baseline/skills/`（方案设计、编码、提交发布、PR、Issue、前后端验收、评审、文档、初始化）。
-- 模板：`.ai/baseline/templates/`（方案/验收/PR/Issue/本地偏好与任务检查点）；复用工具：`.ai/baseline/tools/playwright/session.mjs`。
-- 研发只读 MCP：`.ai/baseline/mcp/`（`docs-search`、`db-readonly`，按需注册）。
-- 个人配置、偏好与任务检查点只写 `.ai/local/`（不入库）；提交前运行 `python .ai/baseline/scripts/check_assets.py`，自测运行 `python .ai/baseline/scripts/selftest.py`。
+从本模板派生业务项目时，由业务项目的伞形仓携带 `.ai/`；项目专属约定写入该项目的 `AGENTS.md` 与 `.ai/project/`，不写入通用基线。
 
 
 通用中后台后端模板（Django 6 + DRF），从真实项目剥离业务后沉淀的底座 + 一个示例业务域。

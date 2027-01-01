@@ -7,9 +7,9 @@
 
 ## [Unreleased]
 
-### Added
+### Changed
 
-- **AI 协作资产**：内置通用基线 `.ai/baseline/`（规则 14 篇与索引、技能 10 个、方案/验收/PR/Issue/本地模板、研发只读 MCP、Playwright 复用工具、上下文锚点 `context_brief.py` 与 9 项自测）；`AGENTS.md` 增补 AI 读取协议；适配脚本生成 `CLAUDE.md`、`.cursor/rules/ai-assets.mdc`、`.github/copilot-instructions.md`、`.github` PR/Issue 模板与技能目录；个人偏好、任务检查点与 Playwright 配置写入 `.ai/local/`（不入库）。
+- **AI 协作资产迁移至模板总仓**：移除本仓内置的 `.ai/`、`CLAUDE.md`、`.cursor/`、`.claude/`、`.workbuddy/skills/` 与适配生成的 `.github` 协作模板；通用基线与模板族项目层统一在模板总仓 `admin-platform-template` 根 `.ai/` 维护，`AGENTS.md` 的 AI 协作入口改为指向总仓读取协议与基线路径。
 
 ## [0.3.1] - 2026-12-29
 
